@@ -3,7 +3,7 @@
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![Build](https://github.com/straplocked/advanced-mb/actions/workflows/build.yml/badge.svg)](https://github.com/straplocked/advanced-mb/actions/workflows/build.yml)
 
-An open-source multiband compressor audio plugin inspired by FabFilter Pro-MB. Built with JUCE 7 and C++20.
+An open-source multiband compressor audio plugin inspired by FabFilter Pro-MB. Built with JUCE 8 and C++20.
 
 Advanced MB is part of a family of sibling plugins: **advanced-eq**, **advanced-compressor**, and **advanced-limiter**.
 
@@ -176,7 +176,7 @@ advanced-mb-compressor/
 
 ## Built With
 
-- [JUCE 7](https://juce.com/) -- Cross-platform C++ audio framework
+- [JUCE 8](https://juce.com/) -- Cross-platform C++ audio framework
 - C++20
 - [clap-juce-extensions](https://github.com/free-audio/clap-juce-extensions) -- CLAP format support
 

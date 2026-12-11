@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Advanced MB is a professional multiband compressor audio plugin inspired by FabFilter Pro-MB. Built with C++20 and JUCE 7, it targets VST3, AU, CLAP, AAX, and Standalone formats across macOS, Windows, and Linux.
+Advanced MB is a professional multiband compressor audio plugin inspired by FabFilter Pro-MB. Built with C++20 and JUCE 8, it targets VST3, AU, CLAP, AAX, and Standalone formats across macOS, Windows, and Linux.
 
 **Version:** 0.1.0 (active development)
 
@@ -136,7 +136,7 @@ source/
 
 ## Dependencies
 
-- **JUCE 7** — git submodule at `JUCE/`
+- **JUCE 8** — git submodule at `JUCE/`
 - **clap-juce-extensions** — git submodule at `libs/clap-juce-extensions/`
 - **C++20** required (Clang 13+, GCC 11+, MSVC 2022+)
 - CMake 3.25+
