@@ -39,12 +39,19 @@ public:
         setColour ( juce::PopupMenu::highlightedTextColourId, ColourPalette::textBright );
     }
 
-    // Combo boxes use the same family and scale as the rest of the UI (the
-    // JUCE default picks a height from the box size, which looked like a
-    // different typeface and truncated short items).
-    juce::Font getComboBoxFont (juce::ComboBox&) override
+    // Combo boxes use the same family and scale as the rest of the UI. The
+    // size shrinks (down to 9 px) only as far as needed for the longest item
+    // to fit, so narrow menus show "Normal" / "Optimized" instead of "Nor...".
+    juce::Font getComboBoxFont (juce::ComboBox& box) override
     {
-        return Fonts::getBody (11.0f);
+        auto font = Fonts::getBody (11.0f);
+        const float available = (float) box.getWidth() - 18.0f;
+        float widest = 0.0f;
+        for (int i = 0; i < box.getNumItems(); ++i)
+            widest = juce::jmax (widest, juce::GlyphArrangement::getStringWidth (font, box.getItemText (i)));
+        if (widest > available && available > 0.0f)
+            font = font.withHeight (juce::jmax (9.0f, font.getHeight() * available / widest));
+        return font;
     }
 
     void positionComboBoxText (juce::ComboBox& box, juce::Label& label) override
@@ -52,6 +59,14 @@ public:
         label.setBounds (1, 1, box.getWidth() - 16, box.getHeight() - 2);
         label.setFont (getComboBoxFont (box));
         label.setMinimumHorizontalScale (0.85f);
+    }
+
+    // Value text boxes under knobs and sliders use the fixed-width value font.
+    juce::Font getLabelFont (juce::Label& label) override
+    {
+        if (auto* slider = dynamic_cast<juce::Slider*> (label.getParentComponent()))
+            return Fonts::getMono (slider->getSliderStyle() == juce::Slider::LinearBar ? 12.0f : 10.0f);
+        return juce::LookAndFeel_V4::getLabelFont (label);
     }
 
     void drawRotarySlider ( juce::Graphics& g, int x, int y, int width, int height,

@@ -14,6 +14,7 @@
 #include "../../utils/FrequencyUtils.h"
 #include "../LookAndFeel/Fonts.h"
 #include "../../parameters/ParameterIDs.h"
+#include "ui/LookAndFeel/ValueText.h"
 
 //==============================================================================
 MultibandDisplay::MultibandDisplay()
@@ -382,7 +383,7 @@ void MultibandDisplay::drawThresholds ( juce::Graphics& g )
 
         // 4. Value label at the right end of the line
         g.setFont ( Fonts::getBody ( 10.0f ) );
-        juce::String text = "THR " + juce::String ( bp.threshold, 1 ) + " dBFS";
+        juce::String text = "THR " + ValueText::fixed (bp.threshold, 1) + " dBFS";
         if ( ! hasRange )
             text << ( bp.ratio <= 1.0f ? "  (ratio 1:1)" : "  (range 0)" );
         const int textW = juce::roundToInt ( juce::GlyphArrangement::getStringWidth ( g.getCurrentFont(), text ) ) + 8;
@@ -1213,8 +1214,9 @@ void MultibandDisplay::drawAxisLabels ( juce::Graphics& g )
         float y = dbToY ( dB );
         juce::String text = juce::String ( juce::roundToInt ( dB ) ) + " dB";
 
-        // Clamp top/bottom labels inside the display (and above the Hz row)
-        int ty = juce::jlimit ( 2, getHeight() - 30, juce::roundToInt ( y ) - 7 );
+        // Sit just above the grid line so the band curves (which rest on the
+        // 0 dB line) do not run through the label. Clamp inside the display.
+        int ty = juce::jlimit ( 2, getHeight() - 30, juce::roundToInt ( y ) - 15 );
         g.drawText ( text, 4, ty, 44, 14, juce::Justification::centredLeft, false );
     }
 }
@@ -1839,7 +1841,7 @@ void MultibandDisplay::mouseDrag ( const juce::MouseEvent& e )
 
         // Update tooltip
         juce::String prefix = ( newRange >= 0.0f ) ? "+" : "";
-        rangeTooltipText = "Range: " + prefix + juce::String ( newRange, 1 ) + " dB";
+        rangeTooltipText = "Range: " + prefix + ValueText::fixed (newRange, 1) + " dB";
         tooltipX = e.position.x;
         tooltipY = e.position.y;
         showingRangeTooltip = true;
