@@ -4,20 +4,58 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "LinkwitzRileyFilter.h"
+#include <algorithm>
 #include <cmath>
+
+namespace
+{
+    constexpr double kPi = 3.14159265358979323846;
+}
+
+LinkwitzRileyFilter::LinkwitzRileyFilter()
+{
+    configureTopology();
+    updateCoefficients();
+}
 
 void LinkwitzRileyFilter::prepare (double sampleRate)
 {
-    currentSampleRate = sampleRate;
-    rebuildFilters();
+    currentSampleRate = sampleRate > 0.0 ? sampleRate : 44100.0;
+    updateCoefficients();
+    reset();
+}
+
+void LinkwitzRileyFilter::primeDC (double x) noexcept
+{
+    reset();
+    // DC steady state of a TPT section with input x: lp == x, bp == 0, so the
+    // low-pass integrator holds x and the band-pass integrator holds 0. Every
+    // LP section sees x; only the first HP section does (its output is 0).
+    for (int r = 0; r < repeats; ++r)
+        for (int i = 0; i < numProto; ++i)
+        {
+            if (proto[(size_t) i].firstOrder)
+                lpS1[(size_t) r][(size_t) i] = x;
+            else
+                lpS2[(size_t) r][(size_t) i] = x;
+        }
+
+    if (numProto > 0)
+    {
+        if (proto[0].firstOrder)
+            hpS1[0][0] = x;
+        else
+            hpS2[0][0] = x;
+    }
+    needsPrime = false;
 }
 
 void LinkwitzRileyFilter::reset()
 {
-    for (auto& f : lpFilters)
-        f.reset();
-    for (auto& f : hpFilters)
-        f.reset();
+    needsPrime = false;
+    for (auto* a : { &lpS1, &lpS2, &hpS1, &hpS2 })
+        for (auto& r : *a)
+            r.fill (0.0);
 }
 
 void LinkwitzRileyFilter::setFrequency (float freq)
@@ -25,161 +63,221 @@ void LinkwitzRileyFilter::setFrequency (float freq)
     if (frequency != freq)
     {
         frequency = freq;
-        rebuildFilters();
+        updateCoefficients();
     }
 }
 
 void LinkwitzRileyFilter::setSlope (int newSlopeIndex)
 {
+    if (newSlopeIndex < 0 || newSlopeIndex > 5)
+        newSlopeIndex = 3;
+
     if (slopeIndex != newSlopeIndex)
     {
         slopeIndex = newSlopeIndex;
-        rebuildFilters();
+        configureTopology();
+        updateCoefficients();
+        // Topology changed: old integrator states belong to different sections.
+        reset();
     }
 }
 
-void LinkwitzRileyFilter::rebuildFilters()
+void LinkwitzRileyFilter::configureTopology()
 {
-    lpFilters.clear();
-    hpFilters.clear();
-
-    // Linkwitz-Riley crossover filter configurations per slope index:
-    //   0 = 6 dB/oct:  1 first-order LP + 1 first-order HP
-    //   1 = 12 dB/oct: 1 second-order LP (Q=0.5) + 1 second-order HP (Q=0.5)
-    //   2 = 18 dB/oct: 1 first-order + 1 second-order for each
-    //   3 = 24 dB/oct: 2 cascaded second-order Butterworth (Q=0.7071) for each
-    //   4 = 36 dB/oct: 3 cascaded second-order for each
-    //   5 = 48 dB/oct: 4 cascaded second-order for each
-
-    const double freq = static_cast<double> (frequency);
+    auto setProto = [this] (std::initializer_list<std::pair<bool, double>> secs)
+    {
+        numProto = 0;
+        for (auto& s : secs)
+        {
+            proto[(size_t) numProto].firstOrder = s.first;
+            proto[(size_t) numProto].q = s.second;
+            ++numProto;
+        }
+    };
 
     switch (slopeIndex)
     {
-        case 0: // 6 dB/oct -- single first-order stage
-        {
-            lpFilters.resize (1);
-            hpFilters.resize (1);
-
-            lpFilters[0].setFirstOrder (true);
-            lpFilters[0].setParameters (FilterType::LowPass, freq, 0.5, 0.0);
-            lpFilters[0].prepare (currentSampleRate);
-
-            hpFilters[0].setFirstOrder (true);
-            hpFilters[0].setParameters (FilterType::HighPass, freq, 0.5, 0.0);
-            hpFilters[0].prepare (currentSampleRate);
+        case 0: // 6 dB/oct: complementary first-order pair, lp + hp == x
+            setProto ({ { true, 0.5 } });
+            repeats = 1; hpSign = 1.0;
+            numAp = 0;
             break;
-        }
 
-        case 1: // 12 dB/oct -- single second-order, Q=0.5 (LR2)
-        {
-            lpFilters.resize (1);
-            hpFilters.resize (1);
-
-            lpFilters[0].setParameters (FilterType::LowPass, freq, 0.5, 0.0);
-            lpFilters[0].prepare (currentSampleRate);
-
-            hpFilters[0].setParameters (FilterType::HighPass, freq, 0.5, 0.0);
-            hpFilters[0].prepare (currentSampleRate);
+        case 1: // LR2 = BW1^2, lp - hp is a first-order allpass
+            setProto ({ { true, 0.5 } });
+            repeats = 2; hpSign = -1.0;
+            numAp = 1; apSections[0] = 0;
             break;
-        }
 
-        case 2: // 18 dB/oct -- 1 first-order + 1 second-order for each (LR3)
-        {
-            lpFilters.resize (2);
-            hpFilters.resize (2);
-
-            // First-order stage
-            lpFilters[0].setFirstOrder (true);
-            lpFilters[0].setParameters (FilterType::LowPass, freq, 0.5, 0.0);
-            lpFilters[0].prepare (currentSampleRate);
-
-            // Second-order Butterworth stage
-            lpFilters[1].setParameters (FilterType::LowPass, freq, 0.7071, 0.0);
-            lpFilters[1].prepare (currentSampleRate);
-
-            hpFilters[0].setFirstOrder (true);
-            hpFilters[0].setParameters (FilterType::HighPass, freq, 0.5, 0.0);
-            hpFilters[0].prepare (currentSampleRate);
-
-            hpFilters[1].setParameters (FilterType::HighPass, freq, 0.7071, 0.0);
-            hpFilters[1].prepare (currentSampleRate);
+        case 2: // BW3 (odd order, not LR): lp + hp == AP2(Q=1)
+            setProto ({ { true, 0.5 }, { false, 1.0 } });
+            repeats = 1; hpSign = 1.0;
+            numAp = 1; apSections[0] = 1;
             break;
-        }
 
-        case 3: // 24 dB/oct -- 2 cascaded second-order Butterworth (LR4)
-        {
-            lpFilters.resize (2);
-            hpFilters.resize (2);
-
-            for (int i = 0; i < 2; ++i)
-            {
-                lpFilters[i].setParameters (FilterType::LowPass, freq, 0.7071, 0.0);
-                lpFilters[i].prepare (currentSampleRate);
-
-                hpFilters[i].setParameters (FilterType::HighPass, freq, 0.7071, 0.0);
-                hpFilters[i].prepare (currentSampleRate);
-            }
+        case 4: // LR6 = BW3^2, lp - hp == AP1 * AP2(Q=1)
+            setProto ({ { true, 0.5 }, { false, 1.0 } });
+            repeats = 2; hpSign = -1.0;
+            numAp = 2; apSections[0] = 0; apSections[1] = 1;
             break;
-        }
 
-        case 4: // 36 dB/oct -- 3 cascaded second-order stages
-        {
-            lpFilters.resize (3);
-            hpFilters.resize (3);
-
-            for (int i = 0; i < 3; ++i)
-            {
-                lpFilters[i].setParameters (FilterType::LowPass, freq, 0.7071, 0.0);
-                lpFilters[i].prepare (currentSampleRate);
-
-                hpFilters[i].setParameters (FilterType::HighPass, freq, 0.7071, 0.0);
-                hpFilters[i].prepare (currentSampleRate);
-            }
+        case 5: // LR8 = BW4^2, lp + hp == AP2(Q1) * AP2(Q2)
+            setProto ({ { false, 0.5411961001461970 }, { false, 1.3065629648763766 } });
+            repeats = 2; hpSign = 1.0;
+            numAp = 2; apSections[0] = 0; apSections[1] = 1;
             break;
-        }
 
-        case 5: // 48 dB/oct -- 4 cascaded second-order stages
-        {
-            lpFilters.resize (4);
-            hpFilters.resize (4);
-
-            for (int i = 0; i < 4; ++i)
-            {
-                lpFilters[i].setParameters (FilterType::LowPass, freq, 0.7071, 0.0);
-                lpFilters[i].prepare (currentSampleRate);
-
-                hpFilters[i].setParameters (FilterType::HighPass, freq, 0.7071, 0.0);
-                hpFilters[i].prepare (currentSampleRate);
-            }
-            break;
-        }
-
-        default:
-            // Fallback to 24 dB/oct
-            slopeIndex = 3;
-            rebuildFilters();
+        case 3:
+        default: // LR4 = BW2^2, lp + hp == AP2(Q=0.7071)
+            setProto ({ { false, 0.7071067811865476 } });
+            repeats = 2; hpSign = 1.0;
+            numAp = 1; apSections[0] = 0;
             break;
     }
 }
 
-void LinkwitzRileyFilter::processSample (float input, float& lpOut, float& hpOut)
+void LinkwitzRileyFilter::computeSection (Section& s, double g) noexcept
 {
-    // Cascade through LP filter stages
-    float lpSignal = input;
-    for (auto& f : lpFilters)
-        lpSignal = f.processSample (lpSignal);
-
-    // Cascade through HP filter stages
-    float hpSignal = input;
-    for (auto& f : hpFilters)
-        hpSignal = f.processSample (hpSignal);
-
-    lpOut = lpSignal;
-    hpOut = hpSignal;
+    s.g = g;
+    if (s.firstOrder)
+    {
+        s.G = g / (1.0 + g);
+        s.k = s.a1 = s.a2 = s.a3 = 0.0;
+    }
+    else
+    {
+        s.k = 1.0 / s.q;
+        s.a1 = 1.0 / (1.0 + g * (g + s.k));
+        s.a2 = g * s.a1;
+        s.a3 = g * s.a2;
+        s.G = 0.0;
+    }
 }
 
-void LinkwitzRileyFilter::process (const float* input, float* lpOutput, float* hpOutput, int numSamples)
+void LinkwitzRileyFilter::updateCoefficients()
+{
+    const double f = std::clamp ((double) frequency, 5.0, currentSampleRate * 0.49);
+    const double g = std::tan (kPi * f / currentSampleRate);
+
+    for (int i = 0; i < numProto; ++i)
+        computeSection (proto[(size_t) i], g);
+}
+
+void LinkwitzRileyFilter::processSample (float input, float& lpOut, float& hpOut) noexcept
+{
+    if (needsPrime)
+        primeDC ((double) input);
+
+    double lp = (double) input;
+    double hp = (double) input;
+
+    for (int r = 0; r < repeats; ++r)
+    {
+        auto& l1 = lpS1[(size_t) r];
+        auto& l2 = lpS2[(size_t) r];
+        auto& h1 = hpS1[(size_t) r];
+        auto& h2 = hpS2[(size_t) r];
+
+        for (int i = 0; i < numProto; ++i)
+        {
+            const auto& s = proto[(size_t) i];
+
+            if (s.firstOrder)
+            {
+                // low-pass branch
+                {
+                    double v = (lp - l1[(size_t) i]) * s.G;
+                    double y = v + l1[(size_t) i];
+                    l1[(size_t) i] = y + v;
+                    lp = y;
+                }
+                // high-pass branch
+                {
+                    double v = (hp - h1[(size_t) i]) * s.G;
+                    double y = v + h1[(size_t) i];
+                    h1[(size_t) i] = y + v;
+                    hp = hp - y;
+                }
+            }
+            else
+            {
+                {
+                    double& ic1 = l1[(size_t) i];
+                    double& ic2 = l2[(size_t) i];
+                    double v3 = lp - ic2;
+                    double v1 = s.a1 * ic1 + s.a2 * v3;
+                    double v2 = ic2 + s.a2 * ic1 + s.a3 * v3;
+                    ic1 = 2.0 * v1 - ic1;
+                    ic2 = 2.0 * v2 - ic2;
+                    lp = v2;
+                }
+                {
+                    double& ic1 = h1[(size_t) i];
+                    double& ic2 = h2[(size_t) i];
+                    double x = hp;
+                    double v3 = x - ic2;
+                    double v1 = s.a1 * ic1 + s.a2 * v3;
+                    double v2 = ic2 + s.a2 * ic1 + s.a3 * v3;
+                    ic1 = 2.0 * v1 - ic1;
+                    ic2 = 2.0 * v2 - ic2;
+                    hp = x - s.k * v1 - v2;
+                }
+            }
+        }
+    }
+
+    lpOut = (float) lp;
+    hpOut = (float) (hp * hpSign);
+}
+
+void LinkwitzRileyFilter::process (const float* input, float* lpOutput, float* hpOutput, int numSamples) noexcept
 {
     for (int i = 0; i < numSamples; ++i)
         processSample (input[i], lpOutput[i], hpOutput[i]);
+}
+
+float LinkwitzRileyFilter::processAllpass (float input, AllpassState& st) const noexcept
+{
+    double x = (double) input;
+
+    if (st.needsPrime)
+    {
+        // DC steady state: every allpass section passes x unchanged.
+        st.reset();
+        for (int n = 0; n < numAp; ++n)
+        {
+            const auto idx = (size_t) apSections[(size_t) n];
+            if (proto[idx].firstOrder)
+                st.s1[idx] = x;
+            else
+                st.s2[idx] = x;
+        }
+    }
+
+    for (int n = 0; n < numAp; ++n)
+    {
+        const auto idx = (size_t) apSections[(size_t) n];
+        const auto& s = proto[idx];
+
+        if (s.firstOrder)
+        {
+            double v = (x - st.s1[idx]) * s.G;
+            double y = v + st.s1[idx];
+            st.s1[idx] = y + v;
+            x = 2.0 * y - x; // lp - hp
+        }
+        else
+        {
+            double& ic1 = st.s1[idx];
+            double& ic2 = st.s2[idx];
+            double v3 = x - ic2;
+            double v1 = s.a1 * ic1 + s.a2 * v3;
+            double v2 = ic2 + s.a2 * ic1 + s.a3 * v3;
+            ic1 = 2.0 * v1 - ic1;
+            ic2 = 2.0 * v2 - ic2;
+            x = x - 2.0 * s.k * v1;
+        }
+    }
+
+    return (float) x;
 }

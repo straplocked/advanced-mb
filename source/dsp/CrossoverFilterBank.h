@@ -18,18 +18,28 @@ public:
     void reset();
 
     void setNumBands(int n);
+
+    /** Set band count, crossover frequencies and slope in one go. When the band
+        count changes, filter/allpass states are carried over for crossovers
+        whose frequency is unchanged so the untouched parts of the spectrum stay
+        continuous (no reset click). Allocation free. */
+    void configure(int newNumBands, const float* frequencies, int slopeIndex) noexcept;
     void setCrossoverFrequency(int index, float hz);
     void setCrossoverSlope(int index, int slopeIndex);
 
-    // Split input into region outputs (up to kMaxRegions)
+    // Split input into region outputs (up to kMaxRegions).
+    // The band outputs are phase-compensated so their plain sum is a
+    // magnitude-flat allpass of the input. bandOutputs must already hold at
+    // least input.getNumSamples() samples (no allocation happens here).
     void process(const juce::AudioBuffer<float>& input,
-                 std::array<juce::AudioBuffer<float>, Constants::kMaxRegions>& bandOutputs);
+                 std::array<juce::AudioBuffer<float>, Constants::kMaxRegions>& bandOutputs) noexcept;
 
     int getNumBands() const { return numBands; }
     float getCrossoverFrequency(int index) const;
 
 private:
     int numBands = 1;
+    bool hasProcessed = false; // false right after prepare()/reset()
     int maxBlock = 512;
     int channels = 2;
     double sampleRate = 44100.0;
@@ -37,6 +47,12 @@ private:
     // Per-channel crossover filters (sized for region crossovers)
     std::array<std::array<LinkwitzRileyFilter, Constants::kMaxRegionCrossovers>, 2> crossovers;
 
-    // Temp buffers for cascaded splitting
-    std::array<juce::AudioBuffer<float>, Constants::kMaxRegions> tempBuffers;
+    // Scratch copies used by configure() to remap states (kept as members so
+    // the audio thread does not need large stack frames).
+    std::array<std::array<LinkwitzRileyFilter, Constants::kMaxRegionCrossovers>, 2> scratchCrossovers;
+
+    // Phase compensation: band b passes through the allpass of every crossover
+    // above it (b+1 .. N-2) so all bands share the same phase response.
+    std::array<std::array<std::array<LinkwitzRileyFilter::AllpassState, Constants::kMaxRegionCrossovers>,
+                          Constants::kMaxRegions>, 2> allpassStates, scratchAllpass;
 };
