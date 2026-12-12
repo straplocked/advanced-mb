@@ -195,6 +195,21 @@ public:
             }
         }
 
+        beginTest ("Factory presets do not inherit stale values from the previous state");
+        {
+            AdvancedMBProcessor proc;
+            auto& pm = proc.getPresetManager();
+            for (auto* id : { "band0_audition", "band0_sc_external", "band1_audition" })
+                if (auto* prm = proc.getAPVTS().getParameter (id))
+                    prm->setValueNotifyingHost (1.0f);
+            if (auto* prm = proc.getAPVTS().getParameter ("band0_lookahead"))
+                prm->setValueNotifyingHost (1.0f);
+            pm.loadPreset (pm.getPresetList()[0]);
+            for (auto* id : { "band0_audition", "band0_sc_external", "band1_audition", "band0_lookahead" })
+                if (auto* prm = proc.getAPVTS().getParameter (id))
+                    expectEquals (prm->getValue(), prm->getDefaultValue(), juce::String (id) + " reset by factory preset");
+        }
+
         beginTest ("User preset files restore bands as well as parameters");
         {
             auto file = juce::File::createTempFile (".xml");

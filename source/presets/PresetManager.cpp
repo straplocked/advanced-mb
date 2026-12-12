@@ -417,6 +417,14 @@ void PresetManager::applyFactoryPresetValues ( const juce::String& name )
         if ( fp.name != name )
             continue;
 
+        // Factory presets only list the values they care about: start from
+        // defaults so nothing leaks in from the previous state (e.g. an
+        // auditioned band, sidechain routing or lookahead).
+        for ( auto* param : apvts.processor.getParameters() )
+            if ( auto* ranged = dynamic_cast<juce::RangedAudioParameter*> ( param ) )
+                if ( ranged->getParameterID() != ParameterIDs::Global::midiLearn )
+                    ranged->setValueNotifyingHost ( ranged->getDefaultValue() );
+
         for ( auto& [paramID, value] : fp.values )
             setParam ( paramID, value );
 
