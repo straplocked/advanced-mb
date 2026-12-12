@@ -14,6 +14,7 @@
 #include <array>
 #include <cmath>
 #include <vector>
+#include "ui/LookAndFeel/Fonts.h"
 
 namespace pfs
 {
@@ -277,12 +278,12 @@ public:
         g.fillRoundedRectangle (badge, 3.0f);
         g.setColour (style.accent);
         g.drawRoundedRectangle (badge, 3.0f, 1.0f);
-        g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
+        g.setFont (Fonts::getBold (10.0f));
         g.drawText ("HOLD", badge, juce::Justification::centred, false);
 
         // Peaks: label the loudest, ignoring sub-bass rumble, then lay the
         // labels out left to right, stacking upward when they would collide.
-        g.setFont (juce::FontOptions (10.0f));
+        g.setFont (Fonts::getBody (10.0f));
 
         auto freqAt = [&] (float position)
         {

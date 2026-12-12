@@ -20,6 +20,8 @@ class AdvancedMBLookAndFeel : public juce::LookAndFeel_V4
 public:
     AdvancedMBLookAndFeel()
     {
+        setDefaultSansSerifTypeface (Fonts::getSpaceGroteskTypeface());
+
         setColour ( juce::ResizableWindow::backgroundColourId, ColourPalette::background );
         setColour ( juce::Slider::rotarySliderFillColourId, ColourPalette::knobForeground );
         setColour ( juce::Slider::rotarySliderOutlineColourId, ColourPalette::knobBackground );
@@ -35,6 +37,21 @@ public:
         setColour ( juce::PopupMenu::textColourId, ColourPalette::textBright );
         setColour ( juce::PopupMenu::highlightedBackgroundColourId, ColourPalette::knobBackground );
         setColour ( juce::PopupMenu::highlightedTextColourId, ColourPalette::textBright );
+    }
+
+    // Combo boxes use the same family and scale as the rest of the UI (the
+    // JUCE default picks a height from the box size, which looked like a
+    // different typeface and truncated short items).
+    juce::Font getComboBoxFont (juce::ComboBox&) override
+    {
+        return Fonts::getBody (11.0f);
+    }
+
+    void positionComboBoxText (juce::ComboBox& box, juce::Label& label) override
+    {
+        label.setBounds (1, 1, box.getWidth() - 16, box.getHeight() - 2);
+        label.setFont (getComboBoxFont (box));
+        label.setMinimumHorizontalScale (0.85f);
     }
 
     void drawRotarySlider ( juce::Graphics& g, int x, int y, int width, int height,
