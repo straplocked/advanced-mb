@@ -125,7 +125,6 @@ void AdvancedMBProcessor::processBlock ( juce::AudioBuffer<float>& buffer,
 
     // Run the multiband compression engine on the main bus, with the external
     // sidechain bus (if the host enabled it) available to the band detectors.
-    auto mainBuffer = getBusBuffer ( buffer, true, 0 );
     const juce::AudioBuffer<float>* sidechain = nullptr;
     juce::AudioBuffer<float> sidechainBuffer;
     if ( getBusCount ( true ) > 1 && getChannelCountOfBus ( true, 1 ) > 0 )
