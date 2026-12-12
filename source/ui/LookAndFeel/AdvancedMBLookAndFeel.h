@@ -158,7 +158,7 @@ public:
         if ( backgroundColour.getAlpha() == 0 )
         {
             if ( isMouseOverButton )
-        {
+            {
                 g.setColour ( juce::Colour ( 0x08ffffff ) );
                 g.fillRect ( bounds );
             }
@@ -262,7 +262,7 @@ public:
             float cy = bounds.getCentreY();
 
             switch ( static_cast<int> ( text[0] ) )
-        {
+            {
                 case 0x25C0: drawIconTriangle ( g, cx, cy, iconSize, true );  return;
                 case 0x25B6: drawIconTriangle ( g, cx, cy, iconSize, false ); return;
                 case 0x2913: drawIconSave ( g, cx, cy, iconSize );            return;
