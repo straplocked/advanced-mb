@@ -15,7 +15,11 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 - Per-band threshold line on the display (drag it, Shift for fine) with the band's
-  live detector level and a highlight while the band is working.
+  live detector level and a highlight while the band is working. The line wins
+  over the band's gain dot unless you click right on the dot, and its label is a
+  grab handle too.
+- dBFS level scale on the right edge of the display (spectrum, band level and
+  threshold), separate from the band gain scale on the left.
 - Gain-change display shows upward boosts as well as cuts.
 - DSP regression tests (`-DADVANCED_MB_BUILD_TESTS=ON`).
 

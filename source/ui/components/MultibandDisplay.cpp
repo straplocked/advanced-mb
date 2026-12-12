@@ -324,6 +324,9 @@ void MultibandDisplay::drawThresholds ( juce::Graphics& g )
     const auto& bands = bandManager->getActiveBands();
     const int numBands = static_cast<int> ( bands.size() );
 
+    for ( auto& r : thresholdLabelRects )
+        r = {};
+
     for ( int b = 0; b < numBands; ++b )
     {
         const auto& band = bands[static_cast<size_t> ( b )];
@@ -379,7 +382,7 @@ void MultibandDisplay::drawThresholds ( juce::Graphics& g )
 
         // 4. Value label at the right end of the line
         g.setFont ( Fonts::getBody ( 10.0f ) );
-        juce::String text = "THR " + juce::String ( bp.threshold, 1 ) + " dB";
+        juce::String text = "THR " + juce::String ( bp.threshold, 1 ) + " dBFS";
         if ( ! hasRange )
             text << ( bp.ratio <= 1.0f ? "  (ratio 1:1)" : "  (range 0)" );
         const int textW = juce::roundToInt ( juce::GlyphArrangement::getStringWidth ( g.getCurrentFont(), text ) ) + 8;
@@ -390,6 +393,9 @@ void MultibandDisplay::drawThresholds ( juce::Graphics& g )
                                                       thrY - 15.0f, static_cast<float> ( textW ), 13.0f );
             if ( labelRect.getY() < 2.0f )
                 labelRect.setY ( thrY + 3.0f );
+
+            if ( b < Constants::kMaxBands )
+                thresholdLabelRects[static_cast<size_t> ( b )] = labelRect;
 
             g.setColour ( ColourPalette::background.withAlpha ( 0.7f ) );
             g.fillRoundedRectangle ( labelRect, 3.0f );
@@ -421,9 +427,29 @@ int MultibandDisplay::thresholdLineAtPoint ( juce::Point<float> point ) const
 
         if ( std::abs ( point.y - spectrumDbToY ( params.bands[slot].threshold ) ) < hitTolerance )
             return b;
+
+        // The "THR" label is a grab handle too
+        if ( b < Constants::kMaxBands && thresholdLabelRects[static_cast<size_t> ( b )].contains ( point ) )
+            return b;
     }
 
     return -1;
+}
+
+void MultibandDisplay::hitThresholdOrDot ( juce::Point<float> point, int& thresholdHit, int& dotHit ) const
+{
+    thresholdHit = thresholdLineAtPoint ( point );
+    dotHit = controlDotAtPoint ( point );
+
+    if ( thresholdHit >= 0 && dotHit >= 0 )
+    {
+        const bool onDot = point.getDistanceFrom ( getControlDotCenter ( dotHit ) ) <= kControlDotRadius + 1.0f;
+
+        if ( onDot )
+            thresholdHit = -1;
+        else
+            dotHit = -1;
+    }
 }
 
 //==============================================================================
@@ -921,7 +947,7 @@ void MultibandDisplay::drawCrossovers ( juce::Graphics& g )
     }
 
     // Range tooltip during range boundary drag
-    if ( showingRangeTooltip && ( draggingRangeBand >= 0 || draggingThresholdBand >= 0 ) )
+    if ( showingRangeTooltip && draggingRangeBand >= 0 )
     {
         g.setFont ( Fonts::getBody ( 11.0f ) );
 
@@ -1160,7 +1186,28 @@ void MultibandDisplay::drawAxisLabels ( juce::Graphics& g )
         g.drawText ( text, rect, just, false );
     }
 
-    // dB labels along the left edge
+    // Level (dBFS) labels along the right edge: the scale of the spectrum,
+    // the band level bars and the threshold lines. The left edge is the
+    // band gain scale. Tinted differently so the two are not confused.
+    {
+        g.setColour ( ColourPalette::thresholdLine.withAlpha ( 0.75f ) );
+        const int labelW = 52;
+        const int lx = getWidth() - labelW - 4;
+
+        for ( float dB = 0.0f; dB >= Constants::kAnalyzerMinDB + 10.0f; dB -= 12.0f )
+        {
+            float y = spectrumDbToY ( dB );
+            int ty = juce::jlimit ( 2, getHeight() - 30, juce::roundToInt ( y ) - 7 );
+            juce::String text = ( dB == 0.0f ) ? "0 dBFS" : juce::String ( juce::roundToInt ( dB ) );
+            g.drawText ( text, lx, ty, labelW, 14, juce::Justification::centredRight, false );
+            g.drawHorizontalLine ( juce::roundToInt ( y ), static_cast<float> ( getWidth() - 4 ),
+                                   static_cast<float> ( getWidth() ) );
+        }
+
+        g.setColour ( ColourPalette::axisText );
+    }
+
+    // Gain (dB) labels along the left edge
     for ( float dB = minDB; dB <= maxDB; dB += 12.0f )
     {
         float y = dbToY ( dB );
@@ -1474,8 +1521,10 @@ void MultibandDisplay::mouseMove ( const juce::MouseEvent& e )
     auto pos = e.position;
 
     hoveredCrossover = crossoverHandleAtPoint ( pos );
-    hoveredControlDot = ( hoveredCrossover < 0 ) ? controlDotAtPoint ( pos ) : -1;
-    hoveredThreshold = ( hoveredCrossover < 0 && hoveredControlDot < 0 ) ? thresholdLineAtPoint ( pos ) : -1;
+    hoveredControlDot = -1;
+    hoveredThreshold = -1;
+    if ( hoveredCrossover < 0 )
+        hitThresholdOrDot ( pos, hoveredThreshold, hoveredControlDot );
     hoveredRange = ( hoveredCrossover < 0 && hoveredControlDot < 0 && hoveredThreshold < 0 ) ? rangeBoundaryAtPoint ( pos ) : -1;
     hoveredBand = ( hoveredCrossover < 0 && hoveredControlDot < 0 && hoveredThreshold < 0 && hoveredRange < 0 ) ? bandAtX ( pos.x ) : -1;
 
@@ -1566,7 +1615,8 @@ void MultibandDisplay::mouseDown ( const juce::MouseEvent& e )
     }
 
     // 3. Check control dot (drag to change output gain)
-    int dot = controlDotAtPoint ( pos );
+    int thrHit = -1, dot = -1;
+    hitThresholdOrDot ( pos, thrHit, dot );
 
     if ( dot >= 0 )
     {
@@ -1581,7 +1631,6 @@ void MultibandDisplay::mouseDown ( const juce::MouseEvent& e )
     }
 
     // 4. Check threshold lines (drag up/down to set the band threshold)
-    int thrHit = thresholdLineAtPoint ( pos );
 
     if ( thrHit >= 0 )
     {
@@ -1751,10 +1800,6 @@ void MultibandDisplay::mouseDrag ( const juce::MouseEvent& e )
                      ParameterIDs::bandParam ( slot, ParameterIDs::Band::threshold ) ) )
                 param->setValueNotifyingHost ( param->convertTo0to1 ( newThr ) );
 
-            rangeTooltipText = "Threshold: " + juce::String ( newThr, 1 ) + " dB";
-            tooltipX = e.position.x;
-            tooltipY = e.position.y;
-            showingRangeTooltip = true;
         }
 
         repaint();

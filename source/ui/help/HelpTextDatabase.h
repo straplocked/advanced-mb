@@ -44,7 +44,7 @@ inline juce::String getHelpText ( const juce::String& componentID )
         // =================================================================
         // Band controls (per-band, generic descriptions)
         // =================================================================
-        { "band.threshold",      "Threshold \xe2\x80\x94 the band level where processing starts (-90 to 0 dBFS). It is the dashed line in the display and the solid bar is the band's level. Drag the line (Shift for fine control). The area between them lights up while the band is working." },
+        { "band.threshold",      "Threshold \xe2\x80\x94 the band level where processing starts (-90 to 0 dBFS). It is the dashed line in the display (read it on the right-hand dBFS scale) and the solid bar is the band's level. Drag the line (Shift for fine control). The area between them lights up while the band is working." },
         { "band.ratio",          "Ratio \xe2\x80\x94 how aggressively the signal is compressed above the threshold. 2:1 halves the excess, \xe2\x88\x9e:1 is hard limiting (1:1 to 100:1)." },
         { "band.attack",         "Attack \xe2\x80\x94 how quickly compression engages after the signal crosses the threshold. Lower values catch transients; higher values let them through (0\xe2\x80\x93" "100%)." },
         { "band.release",        "Release \xe2\x80\x94 how quickly compression recovers once the signal drops below the threshold. Shorter values are more responsive; longer values are smoother (0\xe2\x80\x93" "100%)." },

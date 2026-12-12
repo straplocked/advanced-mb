@@ -118,6 +118,13 @@ private:
     int draggingControlDot = -1;    // -1 = not dragging a control dot
     int draggingRangeBand = -1;     // -1 = not dragging a range boundary
     int draggingThresholdBand = -1; // -1 = not dragging a threshold line
+    // Threshold label boxes from the last paint, by band position (hit-testing)
+    std::array<juce::Rectangle<float>, Constants::kMaxBands> thresholdLabelRects {};
+
+    /** Threshold line or control dot under the point. The dot only wins when
+        the pointer is right on it, so a threshold line that passes through
+        the dot can still be grabbed next to it. */
+    void hitThresholdOrDot ( juce::Point<float> point, int& thresholdHit, int& dotHit ) const;
     float thresholdDragOffsetDB = 0.0f;
     bool draggingLeftEdge = false;  // true = dragging left edge, false = right
 
