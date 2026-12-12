@@ -12,8 +12,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-15 = the SDK a current Mac has; macos-14 kept for older systems
-        os: [macos-14, macos-15]
+        # macos-14 runners are retired; JUCE 8 builds on macos-15 (current SDK)
+        os: [macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -68,6 +68,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y
           libasound2-dev
           libfreetype6-dev
+          libfontconfig1-dev
           libx11-dev
           libxrandr-dev
           libxcursor-dev
