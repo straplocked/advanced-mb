@@ -191,13 +191,18 @@ void MultibandEngine::updateParameters(const MultibandParameters& incoming)
     for (int r = 0; r < numRegions; ++r)
     {
         const int slot = currentRegionSlotMap[(size_t) r];
-        if (slot >= 0)
+        if (slot >= 0 && slot < Constants::kMaxBands)
         {
             auto bp = params.bands[(size_t) slot];
             // Mid/Side exists to give the centre and the sides their own
             // dynamics, so M and S are always detected independently.
             if (bp.stereoMode == 1)
                 bp.stereoLink = 0.0f;
+            // Feed the band's real centre frequency to the envelope's
+            // frequency-dependent timing (it used to be stuck at 1 kHz).
+            const float lo = (r > 0) ? currentCrossoverFreqs[(size_t) (r - 1)] : Constants::kMinFrequency;
+            const float hi = (r < numRegions - 1) ? currentCrossoverFreqs[(size_t) r] : Constants::kMaxFrequency;
+            bp.bandFrequency = std::sqrt(std::max(lo, 1.0f) * std::max(hi, 1.0f));
             bandParams[(size_t) slot] = bp;
             bandCompressors[(size_t) slot].updateParameters(bp);
             auditionActive = auditionActive || (bp.audition && bp.enabled);
@@ -592,4 +597,12 @@ float MultibandEngine::getBandGainReduction(int bandIndex) const
         return 0.0f;
 
     return bandCompressors[(size_t) bandIndex].getCurrentGainReduction();
+}
+
+float MultibandEngine::getBandDetectorLevel(int bandIndex) const
+{
+    if (bandIndex < 0 || bandIndex >= Constants::kMaxBands)
+        return -100.0f;
+
+    return bandCompressors[(size_t) bandIndex].getCurrentDetectorLevel();
 }

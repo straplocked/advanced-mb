@@ -15,6 +15,7 @@
 #include "../LookAndFeel/ColourPalette.h"
 #include "../../utils/Constants.h"
 #include "../../utils/MathUtils.h"
+#include "../../analyzer/PfsSpectrumVisualiser.h"
 #include "../../dsp/BandManager.h"
 #include <functional>
 
@@ -71,6 +72,7 @@ private:
     void drawSpectrum ( juce::Graphics& g );
     void drawBandRegions ( juce::Graphics& g );
     void drawGainReduction ( juce::Graphics& g );
+    void drawThresholds ( juce::Graphics& g );
     void drawRangeRegions ( juce::Graphics& g );
     void drawOutputCurve ( juce::Graphics& g );
     void drawCrossovers ( juce::Graphics& g );
@@ -83,6 +85,7 @@ private:
     int crossoverHandleAtPoint ( juce::Point<float> point ) const;
     int controlDotAtPoint ( juce::Point<float> point ) const;
     int rangeBoundaryAtPoint ( juce::Point<float> point ) const;
+    int thresholdLineAtPoint ( juce::Point<float> point ) const;
     int smButtonAtPoint ( juce::Point<float> point, bool& isSolo ) const;
 
     /** Get the output curve dB and range boundary dB at a band's centre. */
@@ -114,6 +117,15 @@ private:
     int draggingCrossover = -1;     // -1 = not dragging
     int draggingControlDot = -1;    // -1 = not dragging a control dot
     int draggingRangeBand = -1;     // -1 = not dragging a range boundary
+    int draggingThresholdBand = -1; // -1 = not dragging a threshold line
+    // Threshold label boxes from the last paint, by band position (hit-testing)
+    std::array<juce::Rectangle<float>, Constants::kMaxBands> thresholdLabelRects {};
+
+    /** Threshold line or control dot under the point. The dot only wins when
+        the pointer is right on it, so a threshold line that passes through
+        the dot can still be grabbed next to it. */
+    void hitThresholdOrDot ( juce::Point<float> point, int& thresholdHit, int& dotHit ) const;
+    float thresholdDragOffsetDB = 0.0f;
     bool draggingLeftEdge = false;  // true = dragging left edge, false = right
 
     // Hover state
@@ -121,6 +133,7 @@ private:
     int hoveredCrossover = -1;
     int hoveredControlDot = -1;
     int hoveredRange = -1;
+    int hoveredThreshold = -1;
 
     // Hover preview for band creation
     bool showingHoverPreview = false;
@@ -175,9 +188,21 @@ private:
     static constexpr float kGRSmoothingAttack = 0.4f;   // fast attack (respond quickly to compression)
     static constexpr float kGRSmoothingRelease = 0.08f;  // slow release (smooth visual decay)
 
+    // Per-band smoothed detector level (dBFS) for the threshold display
+    std::array<float, Constants::kMaxBands> smoothedLevel {};
+    static constexpr float kLevelFloorDB = -100.0f;
+
     // Cached spectrum path data (updated per timer tick) ------------------
-    juce::Path preSpectrumPath;
-    juce::Path postSpectrumPath;
+    pfs::SpectrumVisualiser visualiserPre;
+    pfs::SpectrumVisualiser visualiserPost;
+    std::vector<float> spectrumFrequencies;   // log-spaced display frequencies
+    std::vector<float> spectrumScratch;
+    bool spectrumGrabHeld = false;           // mouse held: freeze + label peaks
+    void updateSpectrum();
+    void setSpectrumGrab ( bool held );
+    pfs::SpectrumVisualiser::Style preStyle() const;
+    pfs::SpectrumVisualiser::Style postStyle() const;
+    static constexpr int kSpectrumPoints = 384;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR ( MultibandDisplay )
 };

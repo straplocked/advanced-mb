@@ -40,7 +40,7 @@ public:
             b.threshold = 0.0f;
             b.ratio = 1.0f;
             b.knee = 0.0f;
-            b.range = 30.0f;
+            b.range = -30.0f;
             b.outputGain = 0.0f;
         }
         return p;
@@ -220,11 +220,11 @@ public:
         {
             struct Case { bool expand; float thr, ratio, range, inDB, expectedDB; const char* name; };
             const Case cases[] = {
-                { false, -20.0f, 4.0f,  30.0f, -10.0f, -7.5f,  "downward compression 4:1, 10 dB over" },
-                { false, -20.0f, 4.0f,   3.0f, -10.0f, -3.0f,  "downward compression limited by range" },
-                { false, -20.0f, 2.0f, -10.0f, -40.0f, 10.0f,  "upward compression (negative range)" },
-                { true,  -20.0f, 2.0f,  30.0f, -30.0f, -10.0f, "downward expansion 2:1, 10 dB under" },
-                { true,  -20.0f, 2.0f,  -6.0f, -10.0f, 6.0f,   "upward expansion (negative range) limited" },
+                { false, -20.0f, 4.0f, -30.0f, -10.0f, -7.5f,  "downward compression 4:1, 10 dB over" },
+                { false, -20.0f, 4.0f,  -3.0f, -10.0f, -3.0f,  "downward compression limited by range" },
+                { false, -20.0f, 2.0f,  10.0f, -40.0f, 10.0f,  "upward compression (positive range)" },
+                { true,  -20.0f, 2.0f, -30.0f, -30.0f, -10.0f, "downward expansion 2:1, 10 dB under" },
+                { true,  -20.0f, 2.0f,   6.0f, -10.0f, 6.0f,   "upward expansion (positive range) limited" },
             };
             for (int mode : { 0, 1 })
             for (auto& c : cases)
@@ -360,7 +360,7 @@ public:
     {
         auto p = EngineTests::makeParams ({ -1, 0, -1 }, { 300.0f, 3000.0f });
         auto& b = p.bands[0];
-        b.threshold = -30.0f; b.ratio = 10.0f; b.range = 30.0f; b.knee = 0.0f;
+        b.threshold = -30.0f; b.ratio = 10.0f; b.range = -30.0f; b.knee = 0.0f;
         b.attackMs = 1.0f; b.releaseMs = 50.0f;
         return p;
     }

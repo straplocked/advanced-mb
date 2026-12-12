@@ -10,6 +10,7 @@
  */
 
 #include "PluginProcessor.h"
+#include "parameters/StateMigration.h"
 #include "PluginEditor.h"
 
 //==============================================================================
@@ -21,6 +22,7 @@ AdvancedMBProcessor::AdvancedMBProcessor()
       apvts ( *this, &undoManager, "AdvancedMBState", ParameterLayout::createLayout() ),
       presetManager ( apvts )
 {
+    StateMigration::stampCurrentVersion ( apvts.state );
     paramAttachment.init ( apvts );
     bandManager.init ( apvts );
     paramAttachment.setBandManager ( &bandManager );
@@ -109,9 +111,14 @@ void AdvancedMBProcessor::processBlock ( juce::AudioBuffer<float>& buffer,
     bool analyzerPost = ( params.analyzerMode == Constants::AnalyzerPost
                           || params.analyzerMode == Constants::AnalyzerPrePost );
 
+    // The analyser only looks at the main bus. When the host enables the
+    // sidechain, `buffer` also carries the sidechain channels, which would
+    // otherwise be mixed into the displayed spectrum.
+    auto mainBuffer = getBusBuffer ( buffer, true, 0 );
+
     // Push pre-compression spectrum data
     if ( analyzerPre )
-        fftProcessorPre.pushSamples ( buffer, buffer.getNumSamples() );
+        fftProcessorPre.pushSamples ( mainBuffer, mainBuffer.getNumSamples() );
 
     // Push input metering
     levelMeterData.pushInputLevel ( buffer );
@@ -140,7 +147,7 @@ void AdvancedMBProcessor::processBlock ( juce::AudioBuffer<float>& buffer,
 
     // Push post-compression spectrum data
     if ( analyzerPost )
-        fftProcessorPost.pushSamples ( buffer, buffer.getNumSamples() );
+        fftProcessorPost.pushSamples ( mainBuffer, mainBuffer.getNumSamples() );
 
     // Report latency from the oversampler / linear-phase crossover
     setLatencySamples ( multibandEngine.getLatencySamples() );
@@ -181,6 +188,7 @@ void AdvancedMBProcessor::setStateInformation ( const void* data, int sizeInByte
     if ( xml != nullptr && xml->hasTagName ( apvts.state.getType() ) )
     {
         auto state = juce::ValueTree::fromXml ( *xml );
+        StateMigration::migrate ( state );
         bandManager.readFromState ( state );
         apvts.replaceState ( state );
     }
@@ -207,6 +215,11 @@ FFTProcessor& AdvancedMBProcessor::getPostFFT()
 float AdvancedMBProcessor::getBandGainReduction ( int bandIndex ) const
 {
     return multibandEngine.getBandGainReduction ( bandIndex );
+}
+
+float AdvancedMBProcessor::getBandDetectorLevel ( int bandIndex ) const
+{
+    return multibandEngine.getBandDetectorLevel ( bandIndex );
 }
 
 //==============================================================================

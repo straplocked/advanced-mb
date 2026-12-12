@@ -238,7 +238,7 @@ inline const std::vector<FactoryPreset>& getAll()
                 { bp ( 1, PID::Band::ratio ),       8.0f },
                 { bp ( 1, PID::Band::attack ),      10.0f },
                 { bp ( 1, PID::Band::release ),     25.0f },
-                { bp ( 1, PID::Band::range ),       12.0f },
+                { bp ( 1, PID::Band::range ),       -12.0f },
                 { bp ( 1, PID::Band::knee ),        3.0f },
             }
         },

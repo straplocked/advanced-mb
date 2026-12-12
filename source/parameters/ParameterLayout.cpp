@@ -23,7 +23,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterLayout::createLayou
 
     params.push_back(std::make_unique<juce::AudioParameterChoice>(
         ParameterIDs::Global::analyzerMode, "Analyzer",
-        juce::StringArray{"Off", "Pre", "Post", "Pre+Post"}, 0));
+        juce::StringArray{"Off", "Pre", "Post", "Pre+Post"}, 3)); // Pre+Post by default, like the EQ
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         ParameterIDs::Global::globalOutput, "Global Output",

@@ -82,10 +82,12 @@ The dry signal used by the Mix control is the unprocessed sum of the bands
 
 The `GainComputer` class implements the static transfer function that maps input level (dB) to gain change (dB). It supports two modes: **compression** and **expansion**. The sign of **Range** selects the direction and its magnitude caps the gain change:
 
-| Mode     | Range >= 0                                   | Range < 0                                     |
+| Mode     | Range < 0 (downward, default)                | Range > 0 (upward)                            |
 |----------|----------------------------------------------|-----------------------------------------------|
 | Compress | downward compression above threshold         | upward compression (boost) below threshold    |
 | Expand   | downward expansion below threshold           | upward expansion (boost) above threshold      |
+
+This matches Pro-MB: the sign is the direction. Range = 0 turns the band's dynamics off. States saved before Dec 2026 (when positive meant downward) are migrated to negative values on load (`StateMigration.h`).
 
 Auto gain only applies to downward compression.
 

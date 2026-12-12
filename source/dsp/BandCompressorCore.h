@@ -18,7 +18,7 @@ struct BandCompressorParameters
     float threshold = -20.0f;
     float ratio = 4.0f;
     float knee = 6.0f;
-    float range = 30.0f;
+    float range = -30.0f;            // sign = direction (Pro-MB style)
     float attackMs = 5.0f;
     float releaseMs = 100.0f;
     float outputGain = 0.0f;
@@ -48,11 +48,17 @@ public:
 
     void updateParameters(const BandCompressorParameters& params);
 
-    // Process a band buffer in-place, returns current GR in dB.
+    // Process a band buffer in-place, returns the block's signed gain change in dB.
     // If detector is given, levels are measured on it instead of on buffer.
     float process(juce::AudioBuffer<float>& buffer, const juce::AudioBuffer<float>* detector = nullptr);
 
+    /** Signed gain change of the last block in dB (negative = cut,
+        positive = boost). Safe to call from the UI thread. */
     float getCurrentGainReduction() const { return currentGainReductionDB.load (std::memory_order_relaxed); }
+
+    /** Peak detector level of the last block in dBFS (what the threshold is
+        compared against). Safe to call from the UI thread. */
+    float getCurrentDetectorLevel() const { return currentDetectorDB.load (std::memory_order_relaxed); }
 
     /** Per-sample linear gain (incl. band output gain) applied by the last
         process() call, or nullptr if the band was bypassed / not processed.
@@ -69,6 +75,7 @@ private:
     float stereoLink = 100.0f;
     juce::SmoothedValue<float> outputGainLinear { 1.0f };
     std::atomic<float> currentGainReductionDB { 0.0f };
+    std::atomic<float> currentDetectorDB { -100.0f };
     std::array<std::vector<float>, 2> gainBuffers;
     int lastNumSamples = 0;
     bool enabled = true;

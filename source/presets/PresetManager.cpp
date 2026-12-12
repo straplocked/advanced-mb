@@ -11,6 +11,7 @@
 
 #include "PresetManager.h"
 #include "FactoryPresets.h"
+#include "../parameters/StateMigration.h"
 
 //==============================================================================
 PresetManager::PresetManager ( juce::AudioProcessorValueTreeState& vts )
@@ -382,6 +383,7 @@ bool PresetManager::loadStateFromFile ( const juce::File& file )
             auto newState = juce::ValueTree::fromXml ( *paramXml );
             if ( newState.isValid() )
             {
+                StateMigration::migrate ( newState );
                 if ( bandManager != nullptr )
                     bandManager->readFromState ( newState );
                 apvts.replaceState ( newState );
@@ -395,6 +397,7 @@ bool PresetManager::loadStateFromFile ( const juce::File& file )
     auto newState = juce::ValueTree::fromXml ( *xml );
     if ( newState.isValid() )
     {
+        StateMigration::migrate ( newState );
         if ( bandManager != nullptr )
             bandManager->readFromState ( newState );
         apvts.replaceState ( newState );

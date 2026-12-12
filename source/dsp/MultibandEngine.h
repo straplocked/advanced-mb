@@ -68,6 +68,9 @@ public:
     // Per-band gain reduction for metering
     float getBandGainReduction(int bandIndex) const;
 
+    // Per-band detector level (dBFS) for the threshold display
+    float getBandDetectorLevel(int bandIndex) const;
+
 private:
     static bool isPassThrough(int nRegions, const std::array<int, Constants::kMaxRegions>& map) noexcept
     {

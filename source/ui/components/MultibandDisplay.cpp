@@ -19,6 +19,19 @@
 MultibandDisplay::MultibandDisplay()
 {
     setOpaque ( true );
+    smoothedLevel.fill ( kLevelFloorDB );
+
+    spectrumFrequencies.resize ( kSpectrumPoints );
+    for ( int i = 0; i < kSpectrumPoints; ++i )
+        spectrumFrequencies[static_cast<size_t> ( i )] =
+            MathUtils::normalizedToFrequency ( static_cast<float> ( i ) / static_cast<float> ( kSpectrumPoints - 1 ) );
+
+    visualiserPre.prepare ( kSpectrumPoints, Constants::kAnalyzerMinDB, Constants::kAnalyzerMaxDB );
+    visualiserPost.prepare ( kSpectrumPoints, Constants::kAnalyzerMinDB, Constants::kAnalyzerMaxDB );
+
+    // Raw FFT frames arrive here unsmoothed, so smooth them for display
+    visualiserPre.setSmoothing ( 0.75f );
+    visualiserPost.setSmoothing ( 0.75f );
 }
 
 MultibandDisplay::~MultibandDisplay()
@@ -83,14 +96,21 @@ void MultibandDisplay::timerCallback()
             int slot = bands[static_cast<size_t> ( b )].slotIndex;
             float rawGR = processor->getBandGainReduction ( slot );
 
-            // Asymmetric smoothing: fast attack, slow release
-            float alpha = ( rawGR < smoothedGR[static_cast<size_t> ( slot )] )
+            // Asymmetric smoothing: fast when the gain change grows (cut or
+            // boost), slow when it falls back towards 0 dB
+            auto& gr = smoothedGR[static_cast<size_t> ( slot )];
+            float alpha = ( std::abs ( rawGR ) > std::abs ( gr ) )
                             ? kGRSmoothingAttack : kGRSmoothingRelease;
-            smoothedGR[static_cast<size_t> ( slot )] +=
-                ( rawGR - smoothedGR[static_cast<size_t> ( slot )] ) * alpha;
+            gr += ( rawGR - gr ) * alpha;
+
+            // Detector level: fast rise, slower fall, like a peak meter
+            auto& lvl = smoothedLevel[static_cast<size_t> ( slot )];
+            float rawLevel = juce::jmax ( kLevelFloorDB, processor->getBandDetectorLevel ( slot ) );
+            lvl += ( rawLevel - lvl ) * ( rawLevel > lvl ? 0.6f : 0.15f );
         }
     }
 
+    updateSpectrum();
     updateDisplayRange();
     repaint();
 }
@@ -103,8 +123,9 @@ void MultibandDisplay::paint ( juce::Graphics& g )
 {
     drawBackground ( g );
     drawGrid ( g );
+    drawBandRegions ( g );   // translucent band tints sit behind the spectrum
     drawSpectrum ( g );
-    drawBandRegions ( g );
+    drawThresholds ( g );
     drawGainReduction ( g );
     drawRangeRegions ( g );
     drawOutputCurve ( g );
@@ -164,79 +185,92 @@ void MultibandDisplay::drawGrid ( juce::Graphics& g )
 // Layer 3 - Spectrum analyser
 //==============================================================================
 
+void MultibandDisplay::updateSpectrum()
+{
+    const float dt = 1.0f / static_cast<float> ( Constants::kUITimerHz );
+
+    if ( processor == nullptr )
+        return;
+
+    auto feed = [this] ( FFTProcessor& fft, pfs::SpectrumVisualiser& vis )
+    {
+        auto& buf = fft.getMagnitudeBuffer();
+        if ( ! buf.swapRead() )
+            return;
+
+        const double sr = fft.getSampleRate();
+        if ( sr <= 0.0 )
+            return;
+
+        const float binWidth = static_cast<float> ( sr / static_cast<double> ( fft.getFFTSize() ) );
+        pfs::SpectrumVisualiser::resampleBins ( buf.getReadPointer(), fft.getNumBins(), binWidth,
+                                                spectrumFrequencies, Constants::kAnalyzerMinDB,
+                                                spectrumScratch );
+        vis.pushFrame ( spectrumScratch.data(), static_cast<int> ( spectrumScratch.size() ) );
+        vis.pushRawBins ( buf.getReadPointer(), fft.getNumBins(), binWidth );
+    };
+
+    const int mode = processor->getParameterAttachment().getAnalyzerMode();
+    const bool showPre  = ( mode == Constants::AnalyzerPre  || mode == Constants::AnalyzerPrePost );
+    const bool showPost = ( mode == Constants::AnalyzerPost || mode == Constants::AnalyzerPrePost );
+
+    if ( showPre )  feed ( processor->getPreFFT(),  visualiserPre );
+    else            visualiserPre.clear();
+
+    if ( showPost ) feed ( processor->getPostFFT(), visualiserPost );
+    else            visualiserPost.clear();
+
+    visualiserPre.tick ( dt );
+    visualiserPost.tick ( dt );
+}
+
+void MultibandDisplay::setSpectrumGrab ( bool held )
+{
+    if ( spectrumGrabHeld == held )
+        return;
+
+    spectrumGrabHeld = held;
+    visualiserPre.setFrozen ( held );
+    visualiserPost.setFrozen ( held );
+    repaint();
+}
+
+pfs::SpectrumVisualiser::Style MultibandDisplay::preStyle() const
+{
+    pfs::SpectrumVisualiser::Style st;
+    st.accent = ColourPalette::spectrumPre.withAlpha ( 1.0f );
+    st.fillTopAlpha = 0.22f;
+    st.strokeAlpha = 0.35f;
+    st.strokeWidth = 1.0f;
+    st.trails = false;
+    st.peakHold = false;
+    return st;
+}
+
+pfs::SpectrumVisualiser::Style MultibandDisplay::postStyle() const
+{
+    pfs::SpectrumVisualiser::Style st;
+    st.badgeOffset = { 56.0f, 8.0f };   // clear of the dB scale on the left
+    st.accent = ColourPalette::spectrumPost.withAlpha ( 1.0f );
+    return st;
+}
+
 void MultibandDisplay::drawSpectrum ( juce::Graphics& g )
 {
     if ( processor == nullptr )
         return;
 
-    auto& preFFT  = processor->getPreFFT();
-    auto& postFFT = processor->getPostFFT();
+    auto area = getLocalBounds().toFloat();
+    visualiserPre.paint ( g, area, preStyle() );
+    visualiserPost.paint ( g, area, postStyle() );
 
-    const int numBins = preFFT.getNumBins();
-    const double sr = preFFT.getSampleRate();
-
-    if ( numBins <= 0 || sr <= 0.0 )
-        return;
-
-    // Helper lambda to build a spectrum path from a TripleBuffer
-    // The cached path is reused when no new FFT frame has arrived, so the
-    // analyser holds its last drawn state instead of flickering to silence.
-    auto buildPath = [&] ( auto& fftProc, juce::Path& path )
+    // While the mouse is held, label the loudest peaks of whichever
+    // spectrum is shown (post preferred)
+    const auto& labelled = visualiserPost.hasAnyData() ? visualiserPost : visualiserPre;
+    labelled.paintFrozenOverlay ( g, area, postStyle(), [this] ( int i )
     {
-        if ( ! fftProc.getMagnitudeBuffer().swapRead() && ! path.isEmpty() )
-            return;
-
-        const float* data = fftProc.getMagnitudeBuffer().getReadPointer();
-
-        path.clear();
-        bool started = false;
-
-        for ( int i = 1; i < numBins; ++i )
-        {
-            float freq = static_cast<float> ( i ) * static_cast<float> ( sr )
-                         / static_cast<float> ( numBins * 2 );
-
-            if ( freq < Constants::kMinFrequency || freq > Constants::kMaxFrequency )
-                continue;
-
-            // FFTProcessor already stores dBFS, so do not convert again.
-            float dB = juce::jlimit ( Constants::kAnalyzerMinDB,
-                                      Constants::kAnalyzerMaxDB, data[i] );
-
-            float x = frequencyToX ( freq );
-            float y = spectrumDbToY ( dB );
-
-            if ( ! started )
-            {
-                path.startNewSubPath ( x, y );
-                started = true;
-            }
-            else
-            {
-                path.lineTo ( x, y );
-            }
-        }
-    };
-
-    int analyzerMode = processor->getParameterAttachment().getAnalyzerMode();
-
-    // Pre spectrum
-    if ( analyzerMode == Constants::AnalyzerPre || analyzerMode == Constants::AnalyzerPrePost )
-    {
-        buildPath ( preFFT, preSpectrumPath );
-        g.setColour ( ColourPalette::spectrumPre );
-        g.strokePath ( preSpectrumPath,
-                       juce::PathStrokeType ( 1.5f, juce::PathStrokeType::curved ) );
-    }
-
-    // Post spectrum
-    if ( analyzerMode == Constants::AnalyzerPost || analyzerMode == Constants::AnalyzerPrePost )
-    {
-        buildPath ( postFFT, postSpectrumPath );
-        g.setColour ( ColourPalette::spectrumPost );
-        g.strokePath ( postSpectrumPath,
-                       juce::PathStrokeType ( 1.5f, juce::PathStrokeType::curved ) );
-    }
+        return spectrumFrequencies[static_cast<size_t> ( juce::jlimit ( 0, kSpectrumPoints - 1, i ) )];
+    } );
 }
 
 //==============================================================================
@@ -272,6 +306,153 @@ void MultibandDisplay::drawBandRegions ( juce::Graphics& g )
 }
 
 //==============================================================================
+// Layer 4a - Per-band threshold line and detector level
+//
+// Drawn on the analyser's dBFS axis so the threshold sits where the music
+// is: the solid bar is the band's own detector level (what the threshold is
+// compared against) and the dashed line is the threshold. When the band is
+// working, the gap between them fills in, so you can see at a glance whether
+// the threshold is doing anything.
+//==============================================================================
+
+void MultibandDisplay::drawThresholds ( juce::Graphics& g )
+{
+    if ( processor == nullptr || bandManager == nullptr )
+        return;
+
+    auto params = processor->getParameterAttachment().getCurrentParameters();
+    const auto& bands = bandManager->getActiveBands();
+    const int numBands = static_cast<int> ( bands.size() );
+
+    for ( auto& r : thresholdLabelRects )
+        r = {};
+
+    for ( int b = 0; b < numBands; ++b )
+    {
+        const auto& band = bands[static_cast<size_t> ( b )];
+        const int slot = band.slotIndex;
+
+        if ( slot < 0 || slot >= Constants::kMaxBands || ! params.bands[slot].enabled )
+            continue;
+
+        const auto& bp = params.bands[slot];
+        const float x0 = frequencyToX ( band.leftFreqHz ) + 1.0f;
+        const float x1 = frequencyToX ( band.rightFreqHz ) - 1.0f;
+
+        if ( x1 - x0 < 6.0f )
+            continue;
+
+        const juce::Colour bandCol = bandColours[slot % Constants::kMaxBands];
+        const bool emphasised = ( b == selectedBand || b == hoveredThreshold || b == draggingThresholdBand );
+
+        const float thrY = spectrumDbToY ( bp.threshold );
+        const float level = smoothedLevel[static_cast<size_t> ( slot )];
+        const float lvlY = spectrumDbToY ( level );
+
+        // Which side of the threshold makes this band act?
+        //   downward compression / upward expansion -> above it
+        //   upward compression / downward expansion -> below it
+        const bool upward = bp.range > 0.0f;
+        const bool actsAbove = ( bp.expandMode == upward );
+        const bool hasRange = std::abs ( bp.range ) >= 0.05f && bp.ratio > 1.0f;
+        const bool active = hasRange && level > kLevelFloorDB + 1.0f
+                            && ( actsAbove ? level > bp.threshold : level < bp.threshold );
+
+        // 1. Fill between threshold and level while the band is working
+        if ( active )
+        {
+            auto fillRect = juce::Rectangle<float>::leftTopRightBottom (
+                x0, std::min ( thrY, lvlY ), x1, std::max ( thrY, lvlY ) );
+            g.setColour ( bandCol.interpolatedWith ( ColourPalette::gainReduction, 0.35f ).withAlpha ( 0.22f ) );
+            g.fillRect ( fillRect );
+        }
+
+        // 2. Detector level bar
+        if ( level > kLevelFloorDB + 1.0f )
+        {
+            g.setColour ( bandCol.withAlpha ( active ? 0.95f : 0.55f ) );
+            g.fillRect ( juce::Rectangle<float> ( x0, lvlY - 1.0f, x1 - x0, 2.0f ) );
+        }
+
+        // 3. Threshold line (dashed), thicker when hovered / dragged / selected
+        const float thickness = emphasised ? 2.0f : 1.25f;
+        const float dashes[] = { 6.0f, 4.0f };
+        g.setColour ( bandCol.brighter ( 0.3f ).withAlpha ( emphasised ? 1.0f : 0.75f ) );
+        g.drawDashedLine ( juce::Line<float> ( x0, thrY, x1, thrY ), dashes, 2, thickness );
+
+        // 4. Value label at the right end of the line
+        g.setFont ( Fonts::getBody ( 10.0f ) );
+        juce::String text = "THR " + juce::String ( bp.threshold, 1 ) + " dBFS";
+        if ( ! hasRange )
+            text << ( bp.ratio <= 1.0f ? "  (ratio 1:1)" : "  (range 0)" );
+        const int textW = juce::roundToInt ( juce::GlyphArrangement::getStringWidth ( g.getCurrentFont(), text ) ) + 8;
+
+        if ( x1 - x0 > static_cast<float> ( textW ) + 4.0f )
+        {
+            auto labelRect = juce::Rectangle<float> ( x1 - static_cast<float> ( textW ) - 2.0f,
+                                                      thrY - 15.0f, static_cast<float> ( textW ), 13.0f );
+            if ( labelRect.getY() < 2.0f )
+                labelRect.setY ( thrY + 3.0f );
+
+            if ( b < Constants::kMaxBands )
+                thresholdLabelRects[static_cast<size_t> ( b )] = labelRect;
+
+            g.setColour ( ColourPalette::background.withAlpha ( 0.7f ) );
+            g.fillRoundedRectangle ( labelRect, 3.0f );
+            g.setColour ( bandCol.brighter ( 0.4f ) );
+            g.drawText ( text, labelRect, juce::Justification::centred, false );
+        }
+    }
+}
+
+int MultibandDisplay::thresholdLineAtPoint ( juce::Point<float> point ) const
+{
+    if ( processor == nullptr || bandManager == nullptr )
+        return -1;
+
+    auto params = processor->getParameterAttachment().getCurrentParameters();
+    const auto& bands = bandManager->getActiveBands();
+    constexpr float hitTolerance = 5.0f;
+
+    for ( int b = 0; b < static_cast<int> ( bands.size() ); ++b )
+    {
+        const auto& band = bands[static_cast<size_t> ( b )];
+        const int slot = band.slotIndex;
+
+        if ( slot < 0 || slot >= Constants::kMaxBands || ! params.bands[slot].enabled )
+            continue;
+
+        if ( point.x < frequencyToX ( band.leftFreqHz ) || point.x > frequencyToX ( band.rightFreqHz ) )
+            continue;
+
+        if ( std::abs ( point.y - spectrumDbToY ( params.bands[slot].threshold ) ) < hitTolerance )
+            return b;
+
+        // The "THR" label is a grab handle too
+        if ( b < Constants::kMaxBands && thresholdLabelRects[static_cast<size_t> ( b )].contains ( point ) )
+            return b;
+    }
+
+    return -1;
+}
+
+void MultibandDisplay::hitThresholdOrDot ( juce::Point<float> point, int& thresholdHit, int& dotHit ) const
+{
+    thresholdHit = thresholdLineAtPoint ( point );
+    dotHit = controlDotAtPoint ( point );
+
+    if ( thresholdHit >= 0 && dotHit >= 0 )
+    {
+        const bool onDot = point.getDistanceFrom ( getControlDotCenter ( dotHit ) ) <= kControlDotRadius + 1.0f;
+
+        if ( onDot )
+            thresholdHit = -1;
+        else
+            dotHit = -1;
+    }
+}
+
+//==============================================================================
 // Layer 4b - Per-band gain reduction visualization
 //==============================================================================
 
@@ -299,8 +480,10 @@ void MultibandDisplay::drawGainReduction ( juce::Graphics& g )
 
         float grDB = smoothedGR[static_cast<size_t> ( slot )];
 
-        // Skip negligible GR (less than 0.1 dB)
-        if ( grDB > -0.1f )
+        // Skip negligible gain change (less than 0.1 dB either way).
+        // Cuts draw downward from 0 dB, upward compression/expansion boosts
+        // draw upward.
+        if ( std::abs ( grDB ) < 0.1f )
             continue;
 
         float x0 = frequencyToX ( bands[static_cast<size_t> ( b )].leftFreqHz );
@@ -323,7 +506,7 @@ void MultibandDisplay::drawGainReduction ( juce::Graphics& g )
             float x = x0 + t * ( x1 - x0 );
             float sinVal = std::sin ( juce::MathConstants<float>::pi * t );
             float shape = sinVal * sinVal;
-            float dB = grDB * shape;   // grDB is negative, so curve extends downward
+            float dB = grDB * shape;   // negative = cut (down), positive = boost (up)
             float y = dbToY ( dB );
             grPath.lineTo ( x, y );
         }
@@ -991,21 +1174,48 @@ void MultibandDisplay::drawAxisLabels ( juce::Graphics& g )
     {
         float x = frequencyToX ( freq );
         juce::String text = FrequencyUtils::formatFrequency ( freq );
-        g.drawText ( text,
-                     juce::roundToInt ( x ) - 30, juce::roundToInt ( h ) - 14,
-                     60, 14,
-                     juce::Justification::centred, false );
+
+        // Keep edge labels (e.g. 20 kHz) fully inside the display
+        auto rect = juce::Rectangle<int> ( juce::roundToInt ( x ) - 30, juce::roundToInt ( h ) - 14, 60, 14 );
+        auto just = juce::Justification::centred;
+        if ( rect.getRight() > getWidth() - 2 )
+        {
+            rect = rect.withRightX ( getWidth() - 4 );
+            just = juce::Justification::centredRight;
+        }
+        g.drawText ( text, rect, just, false );
     }
 
-    // dB labels along the left edge
+    // Level (dBFS) labels along the right edge: the scale of the spectrum,
+    // the band level bars and the threshold lines. The left edge is the
+    // band gain scale. Tinted differently so the two are not confused.
+    {
+        g.setColour ( ColourPalette::thresholdLine.withAlpha ( 0.75f ) );
+        const int labelW = 52;
+        const int lx = getWidth() - labelW - 4;
+
+        for ( float dB = 0.0f; dB >= Constants::kAnalyzerMinDB + 10.0f; dB -= 12.0f )
+        {
+            float y = spectrumDbToY ( dB );
+            int ty = juce::jlimit ( 2, getHeight() - 30, juce::roundToInt ( y ) - 7 );
+            juce::String text = ( dB == 0.0f ) ? "0 dBFS" : juce::String ( juce::roundToInt ( dB ) );
+            g.drawText ( text, lx, ty, labelW, 14, juce::Justification::centredRight, false );
+            g.drawHorizontalLine ( juce::roundToInt ( y ), static_cast<float> ( getWidth() - 4 ),
+                                   static_cast<float> ( getWidth() ) );
+        }
+
+        g.setColour ( ColourPalette::axisText );
+    }
+
+    // Gain (dB) labels along the left edge
     for ( float dB = minDB; dB <= maxDB; dB += 12.0f )
     {
         float y = dbToY ( dB );
         juce::String text = juce::String ( juce::roundToInt ( dB ) ) + " dB";
-        g.drawText ( text,
-                     2, juce::roundToInt ( y ) - 7,
-                     44, 14,
-                     juce::Justification::centredLeft, false );
+
+        // Clamp top/bottom labels inside the display (and above the Hz row)
+        int ty = juce::jlimit ( 2, getHeight() - 30, juce::roundToInt ( y ) - 7 );
+        g.drawText ( text, 4, ty, 44, 14, juce::Justification::centredLeft, false );
     }
 }
 
@@ -1292,7 +1502,7 @@ void MultibandDisplay::updateCursor()
 {
     if ( hoveredCrossover >= 0 )
         setMouseCursor ( juce::MouseCursor::LeftRightResizeCursor );
-    else if ( hoveredControlDot >= 0 || hoveredRange >= 0 )
+    else if ( hoveredControlDot >= 0 || hoveredRange >= 0 || hoveredThreshold >= 0 )
         setMouseCursor ( juce::MouseCursor::UpDownResizeCursor );
     else if ( hoveredBand >= 0 )
         setMouseCursor ( juce::MouseCursor::PointingHandCursor );
@@ -1311,13 +1521,16 @@ void MultibandDisplay::mouseMove ( const juce::MouseEvent& e )
     auto pos = e.position;
 
     hoveredCrossover = crossoverHandleAtPoint ( pos );
-    hoveredControlDot = ( hoveredCrossover < 0 ) ? controlDotAtPoint ( pos ) : -1;
-    hoveredRange = ( hoveredCrossover < 0 && hoveredControlDot < 0 ) ? rangeBoundaryAtPoint ( pos ) : -1;
-    hoveredBand = ( hoveredCrossover < 0 && hoveredControlDot < 0 && hoveredRange < 0 ) ? bandAtX ( pos.x ) : -1;
+    hoveredControlDot = -1;
+    hoveredThreshold = -1;
+    if ( hoveredCrossover < 0 )
+        hitThresholdOrDot ( pos, hoveredThreshold, hoveredControlDot );
+    hoveredRange = ( hoveredCrossover < 0 && hoveredControlDot < 0 && hoveredThreshold < 0 ) ? rangeBoundaryAtPoint ( pos ) : -1;
+    hoveredBand = ( hoveredCrossover < 0 && hoveredControlDot < 0 && hoveredThreshold < 0 && hoveredRange < 0 ) ? bandAtX ( pos.x ) : -1;
 
     // Hover preview: show when over empty space (gap)
     showingHoverPreview = false;
-    if ( hoveredCrossover < 0 && hoveredControlDot < 0 && hoveredRange < 0 && hoveredBand < 0 )
+    if ( hoveredCrossover < 0 && hoveredControlDot < 0 && hoveredThreshold < 0 && hoveredRange < 0 && hoveredBand < 0 )
     {
         float gapLeft, gapRight;
         if ( getGapAtX ( pos.x, gapLeft, gapRight ) )
@@ -1347,6 +1560,7 @@ void MultibandDisplay::mouseExit ( const juce::MouseEvent& )
     hoveredCrossover = -1;
     hoveredControlDot = -1;
     hoveredRange = -1;
+    hoveredThreshold = -1;
     hoveredBand = -1;
     showingHoverPreview = false;
     setMouseCursor ( juce::MouseCursor::NormalCursor );
@@ -1401,7 +1615,8 @@ void MultibandDisplay::mouseDown ( const juce::MouseEvent& e )
     }
 
     // 3. Check control dot (drag to change output gain)
-    int dot = controlDotAtPoint ( pos );
+    int thrHit = -1, dot = -1;
+    hitThresholdOrDot ( pos, thrHit, dot );
 
     if ( dot >= 0 )
     {
@@ -1415,7 +1630,33 @@ void MultibandDisplay::mouseDown ( const juce::MouseEvent& e )
         return;
     }
 
-    // 4. Check range boundary curve
+    // 4. Check threshold lines (drag up/down to set the band threshold)
+
+    if ( thrHit >= 0 )
+    {
+        const auto& bands = bandManager->getActiveBands();
+        const int slot = bands[static_cast<size_t> ( thrHit )].slotIndex;
+        auto params = processor->getParameterAttachment().getCurrentParameters();
+
+        draggingThresholdBand = thrHit;
+        selectedBand = thrHit;
+        showingHoverPreview = false;
+        // Keep the line under the cursor instead of jumping to it
+        thresholdDragOffsetDB = params.bands[slot].threshold
+                                - MathUtils::yToGain ( pos.y, static_cast<float> ( getHeight() ),
+                                                       Constants::kAnalyzerMinDB, Constants::kAnalyzerMaxDB );
+
+        if ( auto* param = processor->getAPVTS().getParameter (
+                 ParameterIDs::bandParam ( slot, ParameterIDs::Band::threshold ) ) )
+            param->beginChangeGesture();
+
+        if ( onBandSelected )
+            onBandSelected ( selectedBand );
+
+        return;
+    }
+
+    // 5. Check range boundary curve
     int rangeHit = rangeBoundaryAtPoint ( pos );
 
     if ( rangeHit >= 0 )
@@ -1450,6 +1691,8 @@ void MultibandDisplay::mouseDown ( const juce::MouseEvent& e )
         if ( onBandSelected )
             onBandSelected ( selectedBand );
 
+        // Hold-to-capture: freeze the analyser and label peaks until release
+        setSpectrumGrab ( true );
         return;
     }
 
@@ -1535,6 +1778,34 @@ void MultibandDisplay::mouseDrag ( const juce::MouseEvent& e )
         return;
     }
 
+    // Threshold line dragging (analyser dBFS axis; Shift = fine)
+    if ( draggingThresholdBand >= 0 && bandManager != nullptr )
+    {
+        const auto& bands = bandManager->getActiveBands();
+
+        if ( draggingThresholdBand < static_cast<int> ( bands.size() ) )
+        {
+            const int slot = bands[static_cast<size_t> ( draggingThresholdBand )].slotIndex;
+            const float h = static_cast<float> ( getHeight() );
+            float y = e.position.y;
+
+            if ( e.mods.isShiftDown() )
+                y = e.mouseDownPosition.y + ( y - e.mouseDownPosition.y ) * 0.2f;
+
+            float newThr = MathUtils::yToGain ( y, h, Constants::kAnalyzerMinDB, Constants::kAnalyzerMaxDB )
+                           + thresholdDragOffsetDB;
+            newThr = juce::jlimit ( Constants::kMinThreshold, Constants::kMaxThreshold, newThr );
+
+            if ( auto* param = processor->getAPVTS().getParameter (
+                     ParameterIDs::bandParam ( slot, ParameterIDs::Band::threshold ) ) )
+                param->setValueNotifyingHost ( param->convertTo0to1 ( newThr ) );
+
+        }
+
+        repaint();
+        return;
+    }
+
     // Range boundary dragging
     if ( draggingRangeBand >= 0 )
     {
@@ -1579,6 +1850,22 @@ void MultibandDisplay::mouseDrag ( const juce::MouseEvent& e )
 
 void MultibandDisplay::mouseUp ( const juce::MouseEvent& )
 {
+    if ( draggingThresholdBand >= 0 && processor != nullptr && bandManager != nullptr )
+    {
+        const auto& bands = bandManager->getActiveBands();
+
+        if ( draggingThresholdBand < static_cast<int> ( bands.size() ) )
+        {
+            const int slot = bands[static_cast<size_t> ( draggingThresholdBand )].slotIndex;
+
+            if ( auto* param = processor->getAPVTS().getParameter (
+                     ParameterIDs::bandParam ( slot, ParameterIDs::Band::threshold ) ) )
+                param->endChangeGesture();
+        }
+    }
+
+    draggingThresholdBand = -1;
+    setSpectrumGrab ( false );
     draggingCrossover = -1;
     draggingControlDot = -1;
     draggingRangeBand = -1;
