@@ -42,10 +42,10 @@ Each band is identified by index 0-5. Parameter IDs follow the pattern `band{i}_
 | `enabled`      | Band {i+1} Enabled   | Bool    | On / Off                                 | On          | Bypass this band's compressor              |
 | `mode`         | Band {i+1} Mode      | Choice  | Compress, Expand                         | Compress    | Downward compression or downward expansion |
 | `threshold`    | Band {i+1} Threshold | Float   | -90.0 .. 0.0 dB (step 0.1)              | -20.0 dB    | Level above/below which processing begins  |
-| `range`        | Band {i+1} Range     | Float   | -30.0 .. +30.0 dB (step 0.1)            | 30.0 dB     | Maximum gain reduction/expansion           |
+| `range`        | Band {i+1} Range     | Float   | -30.0 .. +30.0 dB (step 0.1)            | 30.0 dB     | Max gain change; sign picks downward (+) or upward (-), see dsp.md |
 | `ratio`        | Band {i+1} Ratio     | Float   | 1.0 .. 100.0 :1 (step 0.01, skew 0.3)  | 4.0 :1      | Compression/expansion ratio. Skewed for fine control at low ratios. |
-| `attack`       | Band {i+1} Attack    | Float   | 0.0 .. 100.0 % (step 0.1)               | 50.0 %      | Percentage-based attack speed (see DSP docs) |
-| `release`      | Band {i+1} Release   | Float   | 0.0 .. 100.0 % (step 0.1)               | 50.0 %      | Percentage-based release speed (see DSP docs) |
+| `attack`       | Band {i+1} Attack    | Float   | 0.01 .. 500.0 ms (step 0.01, skew 0.25) | 5.0 ms      | Attack time, scaled by sqrt(1 kHz / band centre) |
+| `release`      | Band {i+1} Release   | Float   | 1.0 .. 5000.0 ms (step 0.1, skew 0.25)  | 100.0 ms    | Release time, scaled like attack              |
 | `output_gain`  | Band {i+1} Output    | Float   | -30.0 .. +30.0 dB (step 0.1)            | 0.0 dB      | Per-band makeup gain                       |
 | `knee`         | Band {i+1} Knee      | Float   | 0.0 .. 36.0 dB (step 0.1)               | 6.0 dB      | Soft-knee width around threshold           |
 | `lookahead`    | Band {i+1} Lookahead | Float   | 0.0 .. 20.0 ms (step 0.1)               | 0.0 ms      | Delay input to let detector see ahead      |
