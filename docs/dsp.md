@@ -226,13 +226,17 @@ The `BandCompressorCore` supports three stereo linking behaviours controlled by 
 The following parameters exist (so sessions and presets keep them) but are not
 yet processed by `MultibandEngine`:
 
-- `lookahead` (per band)
 - `oversample` (the `Oversampler` class exists but is not in the signal path,
   and the engine reports zero latency accordingly)
 - `process_mode`: all three modes currently use the zero-latency IIR crossover
   described above. `LinearPhaseCrossover` is not used (its direct-form FIR
   would be far too expensive for 13 regions and needs an FFT convolution
   rewrite before it can be enabled).
+
+Lookahead: the audio path is delayed by the largest lookahead of the active
+bands (reported to the host as latency); each band's detector sees the
+undelayed signal delayed by (global - band lookahead). Changing the largest
+lookahead changes the plugin latency.
 
 Stereo mode, sidechain (Band/Free, external) and audition below are
 implemented in `MultibandEngine` (`prepareDetector`, `renderTopology`).
