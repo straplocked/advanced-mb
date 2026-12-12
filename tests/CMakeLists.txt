@@ -4,6 +4,7 @@ add_executable(AdvancedMBTests
     TestMain.cpp
     CrossoverTests.cpp
     EngineTests.cpp
+    ProcessorTests.cpp
 )
 
 target_include_directories(AdvancedMBTests PRIVATE

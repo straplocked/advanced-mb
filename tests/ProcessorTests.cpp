@@ -1,0 +1,144 @@
+/*
+ * Advanced MB - Open-source multiband compressor plugin
+ * Copyright (C) 2024-2026 Advanced MB contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "TestHelpers.h"
+#include "PluginProcessor.h"
+
+using namespace TestHelpers;
+
+class ProcessorTests : public juce::UnitTest
+{
+public:
+    ProcessorTests() : juce::UnitTest ("Processor lifecycle and state", "AdvancedMB") {}
+
+    static void fillNoise (juce::AudioBuffer<float>& b, juce::Random& rng)
+    {
+        for (int ch = 0; ch < b.getNumChannels(); ++ch)
+            for (int i = 0; i < b.getNumSamples(); ++i)
+                b.setSample (ch, i, rng.nextFloat() * 2.0f - 1.0f);
+    }
+
+    static void setParam (AdvancedMBProcessor& p, const juce::String& id, float plainValue)
+    {
+        auto* param = p.getAPVTS().getParameter (id);
+        jassert (param != nullptr);
+        param->setValueNotifyingHost (param->convertTo0to1 (plainValue));
+    }
+
+    void runTest() override
+    {
+        beginTest ("Sample-rate / block-size changes, mono and stereo layouts, oversized blocks stay finite");
+        {
+            AdvancedMBProcessor proc;
+            proc.getBandManager().addBand (150.0f);
+            proc.getBandManager().addBand (3000.0f);
+            setParam (proc, "band0_threshold", -40.0f);
+            setParam (proc, "band0_ratio", 8.0f);
+
+            juce::Random rng (7);
+            juce::MidiBuffer midi;
+
+            for (int channels : { 2, 1 })
+            {
+                juce::AudioProcessor::BusesLayout layout;
+                const auto set = channels == 1 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::stereo();
+                layout.inputBuses.add (set);
+                layout.outputBuses.add (set);
+                layout.inputBuses.add (juce::AudioChannelSet::disabled());
+                expect (proc.setBusesLayout (layout), "layout should be supported");
+
+                for (double rate : { 44100.0, 96000.0, 22050.0, 192000.0 })
+                {
+                    for (int block : { 1, 32, 512, 1024 })
+                    {
+                        proc.prepareToPlay (rate, block);
+                        // Deliberately also send larger and empty blocks than announced.
+                        for (int n : { block, block * 3 + 1, 0, 7 })
+                        {
+                            juce::AudioBuffer<float> buf (proc.getTotalNumInputChannels() + 2, n);
+                            fillNoise (buf, rng);
+                            proc.processBlock (buf, midi);
+                            expect (allFinite (buf), "non-finite output at " + juce::String (rate) + " Hz, block " + juce::String (n));
+                        }
+                        expectEquals (proc.getLatencySamples(), 0);
+                        proc.releaseResources();
+                    }
+                }
+            }
+        }
+
+        beginTest ("Denormal / silent input and extreme parameters stay finite");
+        {
+            AdvancedMBProcessor proc;
+            proc.getBandManager().addBand (1000.0f);
+            setParam (proc, "band0_attack", Constants::kMinAttackMs);
+            setParam (proc, "band0_release", Constants::kMinReleaseMs);
+            setParam (proc, "band0_ratio", 100.0f);
+            setParam (proc, "band0_threshold", -90.0f);
+            setParam (proc, "band0_range", -30.0f);
+            proc.prepareToPlay (48000.0, 256);
+            juce::MidiBuffer midi;
+            juce::AudioBuffer<float> buf (4, 256);
+            for (int k = 0; k < 200; ++k)
+            {
+                for (int ch = 0; ch < 4; ++ch)
+                    for (int i = 0; i < 256; ++i)
+                        buf.setSample (ch, i, k < 100 ? 1.0e-30f : (k % 2 ? 1.0f : -1.0f));
+                proc.processBlock (buf, midi);
+                expect (allFinite (buf));
+            }
+        }
+
+        beginTest ("State round-trip restores bands and every parameter");
+        {
+            AdvancedMBProcessor a;
+            a.getBandManager().addBand (120.0f);
+            a.getBandManager().addBand (2500.0f);
+            a.getBandManager().addBand (9000.0f);
+
+            juce::Random rng (99);
+            for (auto* param : a.getParameters())
+            {
+                // Snap to a legal value so discrete parameters compare exactly.
+                auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (param);
+                float v = rng.nextFloat();
+                if (ranged != nullptr)
+                    v = ranged->convertTo0to1 (ranged->convertFrom0to1 (v));
+                param->setValueNotifyingHost (v);
+            }
+
+            juce::MemoryBlock state;
+            a.getStateInformation (state);
+
+            AdvancedMBProcessor b;
+            b.setStateInformation (state.getData(), (int) state.getSize());
+
+            const auto& pa = a.getParameters();
+            const auto& pb = b.getParameters();
+            expectEquals (pa.size(), pb.size());
+            for (int i = 0; i < pa.size(); ++i)
+                expectWithinAbsoluteError (pb[i]->getValue(), pa[i]->getValue(), 1.0e-5f,
+                                           "parameter " + juce::String (i) + " (" + pa[i]->getName (64) + ")");
+
+            const auto& ba = a.getBandManager().getActiveBands();
+            const auto& bb = b.getBandManager().getActiveBands();
+            expectEquals ((int) bb.size(), (int) ba.size());
+            for (size_t i = 0; i < std::min (ba.size(), bb.size()); ++i)
+            {
+                expectEquals (bb[i].slotIndex, ba[i].slotIndex);
+                expectWithinAbsoluteError (bb[i].leftFreqHz, ba[i].leftFreqHz, 0.01f);
+                expectWithinAbsoluteError (bb[i].rightFreqHz, ba[i].rightFreqHz, 0.01f);
+            }
+            expectEquals (b.getBandManager().getNumRegionsAtomic(), a.getBandManager().getNumRegionsAtomic());
+
+            // Restoring the same state twice must be idempotent.
+            juce::MemoryBlock again;
+            b.getStateInformation (again);
+            expect (again == state, "second save differs from first");
+        }
+    }
+};
+
+static ProcessorTests processorTests;
