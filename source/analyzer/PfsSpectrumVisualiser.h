@@ -305,12 +305,33 @@ public:
         }
         std::sort (chosen.begin(), chosen.end(), [] (const Peak& a, const Peak& b) { return a.position < b.position; });
 
+        // Refine each peak's frequency; if two peaks land on the same raw
+        // bin, the quieter one keeps its display-curve estimate instead.
+        std::vector<float> labelHz;
+        for (const auto& p : chosen)
+        {
+            float hz = refineFromRawBins (freqAt (p.position));
+            for (size_t k = 0; k < labelHz.size(); ++k)
+            {
+                if (std::abs (labelHz[k] - hz) < juce::jmax (1.0f, rawBinWidth))
+                {
+                    const bool thisIsQuieter = p.dB < chosen[k].dB;
+                    if (thisIsQuieter)
+                        hz = freqAt (p.position);
+                    else
+                        labelHz[k] = freqAt (chosen[k].position);
+                }
+            }
+            labelHz.push_back (hz);
+        }
+
         const float labelH = 15.0f;
         std::vector<juce::Rectangle<float>> placed;
 
-        for (const auto& p : chosen)
+        for (size_t pi = 0; pi < chosen.size(); ++pi)
         {
-            const float hz = refineFromRawBins (freqAt (p.position));
+            const auto& p = chosen[pi];
+            const float hz = labelHz[pi];
             const float x = area.getX() + p.position / (float) (numPoints - 1) * area.getWidth();
             const float y = area.getY() + dbToNormY (p.dB) * area.getHeight();
 
@@ -429,7 +450,7 @@ private:
     float rawBinWidth = 0.0f;
 
     /** Refines a peak frequency from the raw FFT bins: strongest bin within
-     *  about half a semitone of the estimate, then parabolic interpolation on its dB
+     *  hill-climbed from the estimate (nearest local maximum), then parabolic interpolation on its dB
      *  neighbours (accurate to a fraction of a bin with a Hann window). */
     float refineFromRawBins (float approxHz) const
     {
@@ -437,14 +458,24 @@ private:
         if (n < 3 || rawBinWidth <= 0.0f)
             return approxHz;
 
-        const int centre = juce::roundToInt (approxHz / rawBinWidth);
-        int best = -1;
-        // Search about half a semitone either side (at least 2 bins)
-        const int radius = juce::jmax (2, (int) std::ceil (approxHz * 0.03f / rawBinWidth));
-        for (int b = juce::jmax (1, centre - radius); b <= juce::jmin (n - 2, centre + radius); ++b)
-            if (best < 0 || rawBins[(size_t) b] > rawBins[(size_t) best])
-                best = b;
-        if (best < 0)
+        // Hill-climb from the estimate to the *nearest* local maximum, so a
+        // quieter note never borrows a louder neighbour's bin. Stay within
+        // about half a semitone (at least 1 bin) of the estimate.
+        const int centre = juce::jlimit (1, n - 2, juce::roundToInt (approxHz / rawBinWidth));
+        const int radius = juce::jmax (1, (int) std::ceil (approxHz * 0.03f / rawBinWidth));
+        int best = centre;
+        for (int step = 0; step < radius; ++step)
+        {
+            const int up = juce::jmin (n - 2, best + 1), down = juce::jmax (1, best - 1);
+            const float here = rawBins[(size_t) best];
+            if (rawBins[(size_t) up] > here && rawBins[(size_t) up] >= rawBins[(size_t) down])
+                best = up;
+            else if (rawBins[(size_t) down] > here)
+                best = down;
+            else
+                break;
+        }
+        if (std::abs (best - centre) > radius)
             return approxHz;
 
         const float a = rawBins[(size_t) (best - 1)], v = rawBins[(size_t) best], c = rawBins[(size_t) (best + 1)];
