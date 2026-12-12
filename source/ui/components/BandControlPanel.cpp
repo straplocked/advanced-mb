@@ -123,7 +123,7 @@ void BandControlPanel::configureKnob ( juce::Slider& knob, juce::Label& label,
                                         const juce::String& text )
 {
     knob.setSliderStyle ( juce::Slider::RotaryHorizontalVerticalDrag );
-    knob.setTextBoxStyle ( juce::Slider::TextBoxBelow, false, 68, 16 );
+    knob.setTextBoxStyle ( juce::Slider::TextBoxBelow, false, 70, 18 );
     knob.setColour ( juce::Slider::rotarySliderFillColourId, ColourPalette::knobIndicator );
     knob.setColour ( juce::Slider::rotarySliderOutlineColourId, ColourPalette::knobEdge );
     knob.setColour ( juce::Slider::textBoxTextColourId, ColourPalette::textBright );

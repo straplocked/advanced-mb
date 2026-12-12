@@ -71,7 +71,14 @@ public:
     juce::Font getLabelFont (juce::Label& label) override
     {
         if (auto* slider = dynamic_cast<juce::Slider*> (label.getParentComponent()))
-            return Fonts::getMono (slider->getSliderStyle() == juce::Slider::LinearBar ? 14.0f : 11.0f);
+        {
+            const auto style = slider->getSliderStyle();
+            if (style == juce::Slider::LinearBar)
+                return Fonts::getMono (14.0f);   // Mix / Output
+            if (slider->isRotary())
+                return Fonts::getMono (13.0f);   // band panel knob row
+            return Fonts::getMono (11.0f);       // band panel slider row (tighter)
+        }
         return juce::LookAndFeel_V4::getLabelFont (label);
     }
 
@@ -151,7 +158,7 @@ public:
         if ( backgroundColour.getAlpha() == 0 )
         {
             if ( isMouseOverButton )
-            {
+        {
                 g.setColour ( juce::Colour ( 0x08ffffff ) );
                 g.fillRect ( bounds );
             }
@@ -255,7 +262,7 @@ public:
             float cy = bounds.getCentreY();
 
             switch ( static_cast<int> ( text[0] ) )
-            {
+        {
                 case 0x25C0: drawIconTriangle ( g, cx, cy, iconSize, true );  return;
                 case 0x25B6: drawIconTriangle ( g, cx, cy, iconSize, false ); return;
                 case 0x2913: drawIconSave ( g, cx, cy, iconSize );            return;
