@@ -119,7 +119,7 @@ target_compile_definitions(AdvancedMB
 
 # --- Fast math for DSP performance ---
 if(NOT MSVC)
-    target_compile_options(AdvancedMB PRIVATE -ffast-math)
+    target_compile_options(AdvancedMB PRIVATE -ffast-math -fno-finite-math-only)
 else()
     target_compile_options(AdvancedMB PRIVATE /fp:fast)
 endif()

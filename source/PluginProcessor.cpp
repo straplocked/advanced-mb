@@ -117,7 +117,7 @@ void AdvancedMBProcessor::processBlock ( juce::AudioBuffer<float>& buffer,
     auto mainBuffer = getBusBuffer ( buffer, true, 0 );
 
     // Push pre-compression spectrum data
-    if ( analyzerPre )
+    if ( analyzerPre && isEditorOpen() )
         fftProcessorPre.pushSamples ( mainBuffer, mainBuffer.getNumSamples() );
 
     // Push input metering
@@ -145,7 +145,7 @@ void AdvancedMBProcessor::processBlock ( juce::AudioBuffer<float>& buffer,
     levelMeterData.pushOutputLevel ( buffer );
 
     // Push post-compression spectrum data
-    if ( analyzerPost )
+    if ( analyzerPost && isEditorOpen() )
         fftProcessorPost.pushSamples ( mainBuffer, mainBuffer.getNumSamples() );
 
     // Report latency from the oversampler / linear-phase crossover

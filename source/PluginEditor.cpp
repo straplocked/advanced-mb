@@ -20,6 +20,7 @@ AdvancedMBEditor::AdvancedMBEditor ( AdvancedMBProcessor& p )
       bottomControlStrip ( p.getAPVTS() ),
       presetBrowser ( p.getPresetManager() )
 {
+    processor.editorOpened();
     setLookAndFeel ( &lookAndFeel );
 
     multibandDisplay.setProcessor ( &p );
@@ -116,6 +117,7 @@ AdvancedMBEditor::AdvancedMBEditor ( AdvancedMBProcessor& p )
 
 AdvancedMBEditor::~AdvancedMBEditor()
 {
+    processor.editorClosed();
     stopTimer();
     setLookAndFeel ( nullptr );
 }
