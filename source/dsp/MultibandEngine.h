@@ -7,6 +7,7 @@
 #include "CrossoverFilterBank.h"
 #include "BandCompressorCore.h"
 #include "MidSideProcessor.h"
+#include "DelayLine.h"
 #include "../utils/Constants.h"
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <array>
@@ -51,8 +52,9 @@ public:
         with the same number of samples; used by bands with SC External on. */
     void process(juce::AudioBuffer<float>& buffer, const juce::AudioBuffer<float>* sidechain = nullptr);
 
-    /** Latency actually introduced by process(). All crossover modes are
-        currently zero-latency IIR; see docs/dsp.md. */
+    /** Latency actually introduced by process(): the crossover is zero-latency
+        IIR in every mode; the only delay is the band lookahead (the largest
+        lookahead of the active bands). */
     int getLatencySamples() const;
 
     /** Length of the crossfade used when bands are added/removed. */
@@ -74,6 +76,8 @@ private:
         Free-mode filter). Returns nullptr when the band's own audio is used. */
     const juce::AudioBuffer<float>* prepareDetector(int slot, int region, const juce::AudioBuffer<float>& bandAudio,
                                                     bool midSide, int numChannels, int numSamples) noexcept;
+
+    int lookaheadSamplesFor(int slot) const noexcept;
 
     /** Splits `in` with `bank`, writes the phase-aligned unprocessed sum to
         `dryOut` and the processed sum to `wetOut`. When useLastGains is true
@@ -97,6 +101,17 @@ private:
     juce::AudioBuffer<float> sidechainCopy, auditionBuffer;
     bool hasSidechain = false;
     bool auditionActive = false;
+
+    // Lookahead: the audio path is delayed by lookaheadSamples while the
+    // detectors see the undelayed signal (split by lookaheadBank), delayed by
+    // (lookaheadSamples - band lookahead).
+    int lookaheadSamples = 0;
+    int maxLookaheadSamples = 0;
+    CrossoverFilterBank lookaheadBank;
+    std::array<juce::AudioBuffer<float>, Constants::kMaxRegions> lookaheadRegionBuffers;
+    std::array<DelayLine, 2> inputDelay;
+    std::array<std::array<DelayLine, 2>, Constants::kMaxBands> detectorDelay;
+    juce::AudioBuffer<float> delayedInput;
 
     std::array<juce::AudioBuffer<float>, Constants::kMaxRegions> regionBuffers;
     std::array<juce::AudioBuffer<float>, Constants::kMaxRegions> fadeRegionBuffers;

@@ -241,6 +241,57 @@ public:
             }
         }
 
+        beginTest ("Lookahead: reported latency equals the measured delay and catches transients earlier");
+        {
+            for (float la : { 0.0f, 1.0f, 5.0f, 20.0f })
+            {
+                MultibandEngine e;
+                e.prepare (sr, 512, 2);
+                auto p = makeParams ({ -1, 0, -1 }, { 300.0f, 3000.0f });
+                p.bands[0].lookaheadMs = la;
+                e.updateParameters (p);
+                auto h = impulseThrough (e);
+                int onset = 0;
+                while (onset < (int) h.size() && std::abs (h[(size_t) onset]) < 1.0e-6f)
+                    ++onset;
+                expectEquals (e.getLatencySamples(), (int) std::round (la * 0.001 * sr), "reported latency");
+                expectEquals (onset, e.getLatencySamples(), "impulse onset at " + juce::String (la) + " ms lookahead");
+                auto flat = measureFlatness (h, sr);
+                expect (flat.maxDevDB < 0.02, "idle lookahead path stays flat");
+            }
+
+            auto burstPeak = [] (float la)
+            {
+                MultibandEngine e;
+                e.prepare (sr, 512, 2);
+                auto p = makeParams ({ -1, 0, -1 }, { 300.0f, 3000.0f });
+                auto& b = p.bands[0];
+                b.threshold = -30.0f; b.ratio = 20.0f; b.knee = 0.0f; b.attackMs = 2.0f; b.releaseMs = 100.0f;
+                b.lookaheadMs = la;
+                e.updateParameters (p);
+                juce::AudioBuffer<float> buf (2, 512);
+                float peak = 0.0f;
+                const int lat = e.getLatencySamples();
+                for (int pos = 0; pos < 48000; pos += 512)
+                {
+                    for (int i = 0; i < 512; ++i)
+                        for (int ch = 0; ch < 2; ++ch)
+                            buf.setSample (ch, i, (pos + i) >= 24000 ? sine (1000.0f, pos + i, 0.9f) : 0.0f);
+                    e.process (buf);
+                    for (int i = 0; i < 512; ++i)
+                    {
+                        const int t = pos + i - lat; // time in the input timeline
+                        if (t >= 24000 && t < 24000 + 240)
+                            peak = std::max (peak, std::abs (buf.getSample (0, i)));
+                    }
+                }
+                return peak;
+            };
+            const float without = burstPeak (0.0f), with = burstPeak (5.0f);
+            expect (with < without * 0.5f, "5 ms lookahead should tame the first 5 ms of a burst: "
+                                           + juce::String (with, 3) + " vs " + juce::String (without, 3));
+        }
+
         beginTest ("Output and mix changes are smoothed (no zipper steps)");
         {
             MultibandEngine e;
