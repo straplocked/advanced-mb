@@ -747,7 +747,7 @@ void MultibandDisplay::drawCrossovers ( juce::Graphics& g )
         juce::String freqText = FrequencyUtils::formatFrequency ( tooltipFreq );
         g.setFont ( Fonts::getBody ( 11.0f ) );
 
-        int textW = g.getCurrentFont().getStringWidth ( freqText ) + 10;
+        int textW = juce::roundToInt ( juce::GlyphArrangement::getStringWidth ( g.getCurrentFont(), freqText ) ) + 10;
         int textH = 18;
         int tx = juce::roundToInt ( tooltipX ) - textW / 2;
         int ty = juce::roundToInt ( tooltipY ) - textH - 8;
@@ -768,7 +768,7 @@ void MultibandDisplay::drawCrossovers ( juce::Graphics& g )
     {
         g.setFont ( Fonts::getBody ( 11.0f ) );
 
-        int textW = g.getCurrentFont().getStringWidth ( rangeTooltipText ) + 10;
+        int textW = juce::roundToInt ( juce::GlyphArrangement::getStringWidth ( g.getCurrentFont(), rangeTooltipText ) ) + 10;
         int textH = 18;
         int tx = juce::roundToInt ( tooltipX ) - textW / 2;
         int ty = juce::roundToInt ( tooltipY ) - textH - 8;

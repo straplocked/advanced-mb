@@ -60,9 +60,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # macos-14 is the LAST image that can build JUCE 7 -- newer SDKs
-          # removed CGWindowListCreateImage. Do not bump without a JUCE upgrade.
-          - os: macos-14
+          # JUCE 8 builds against the macOS 15 SDK (JUCE 7 could not: the SDK
+          # removed CGWindowListCreateImage).
+          - os: macos-15
             platform: macOS
           - os: windows-latest
             platform: Windows
