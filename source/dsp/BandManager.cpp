@@ -478,8 +478,35 @@ void BandManager::freeSlot (int slotIndex)
 }
 
 //==============================================================================
+bool BandManager::readRegionSnapshot (int& numRegions,
+                                      std::array<int, Constants::kMaxRegions>& slotMap,
+                                      std::array<float, Constants::kMaxRegionCrossovers>& freqs) const noexcept
+{
+    for (int attempt = 0; attempt < 8; ++attempt)
+    {
+        const auto v1 = regionVersion.load (std::memory_order_acquire);
+        if ((v1 & 1u) != 0u)
+            continue; // writer active
+
+        numRegions = numRegionsAtomic.load (std::memory_order_relaxed);
+        for (size_t i = 0; i < slotMap.size(); ++i)
+            slotMap[i] = regionSlotOrder[i].load (std::memory_order_relaxed);
+        for (size_t i = 0; i < freqs.size(); ++i)
+            freqs[i] = regionCrossoverFreqs[i].load (std::memory_order_relaxed);
+
+        std::atomic_thread_fence (std::memory_order_acquire);
+        if (regionVersion.load (std::memory_order_relaxed) == v1)
+            return true;
+    }
+    return false;
+}
+
 void BandManager::updateAtomics()
 {
+    // Seqlock write side: odd version while the region data is inconsistent.
+    regionVersion.fetch_add (1, std::memory_order_acq_rel);
+    std::atomic_thread_fence (std::memory_order_release);
+
     const int n = static_cast<int> (activeBands.size());
 
     // Update band slot order
@@ -512,4 +539,6 @@ void BandManager::updateAtomics()
         regionCrossoverFreqs[static_cast<size_t> (i)].store (1000.0f, std::memory_order_relaxed);
 
     numRegionsAtomic.store (numR, std::memory_order_release);
+
+    regionVersion.fetch_add (1, std::memory_order_release);
 }

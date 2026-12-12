@@ -5,6 +5,7 @@
  */
 #include "TestHelpers.h"
 #include "PluginProcessor.h"
+#include <thread>
 
 using namespace TestHelpers;
 
@@ -208,5 +209,60 @@ public:
     }
 };
 
+class RegionSnapshotTests : public juce::UnitTest
+{
+public:
+    RegionSnapshotTests() : juce::UnitTest ("Region snapshot consistency", "AdvancedMB") {}
+
+    void runTest() override
+    {
+        beginTest ("Audio-thread snapshots are never torn while the UI edits bands");
+        {
+            AdvancedMBProcessor proc;
+            auto& bm = proc.getBandManager();
+            std::atomic<bool> stop { false };
+            std::atomic<int> torn { 0 }, valid { 0 };
+
+            std::thread reader ([&]
+            {
+                int n = 0;
+                std::array<int, Constants::kMaxRegions> map {};
+                std::array<float, Constants::kMaxRegionCrossovers> f {};
+                while (! stop.load())
+                {
+                    if (! bm.readRegionSnapshot (n, map, f))
+                        continue;
+                    ++valid;
+                    bool ok = n >= 0 && n <= Constants::kMaxRegions;
+                    for (int i = 0; ok && i + 1 < n - 1; ++i)
+                        ok = f[(size_t) i] < f[(size_t) i + 1];
+                    for (int i = 0; ok && i < n; ++i)
+                        for (int j = i + 1; j < n; ++j)
+                            if (map[(size_t) i] >= 0 && map[(size_t) i] == map[(size_t) j])
+                                ok = false;
+                    for (int i = n; ok && i < Constants::kMaxRegions; ++i)
+                        ok = map[(size_t) i] == -1;
+                    if (! ok)
+                        ++torn;
+                }
+            });
+
+            juce::Random rng (3);
+            for (int k = 0; k < 4000; ++k)
+            {
+                if (bm.getActiveBands().size() < 4 && rng.nextBool())
+                    bm.addBand (20.0f * std::pow (1000.0f, rng.nextFloat()));
+                else if (! bm.getActiveBands().empty())
+                    bm.removeBand (rng.nextInt ((int) bm.getActiveBands().size()));
+            }
+            stop = true;
+            reader.join();
+            expect (valid.load() > 0);
+            expectEquals (torn.load(), 0, "inconsistent region layouts observed");
+        }
+    }
+};
+
 static ProcessorTests processorTests;
+static RegionSnapshotTests regionSnapshotTests;
 static PresetAndABTests presetAndABTests;

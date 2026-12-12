@@ -58,6 +58,15 @@ public:
     int getNumRegions() const;
 
     // --- Atomic region data for audio thread ---
+
+    /** Consistent snapshot of the region layout for the audio thread
+        (seqlock: retries if the message thread is mid-update, wait-free for
+        the writer). Returns false if no consistent copy could be taken, in
+        which case the caller should keep its previous layout. */
+    bool readRegionSnapshot (int& numRegions,
+                             std::array<int, Constants::kMaxRegions>& slotMap,
+                             std::array<float, Constants::kMaxRegionCrossovers>& freqs) const noexcept;
+
     int getNumRegionsAtomic() const;
     int getRegionSlotForPosition (int regionPos) const;
     float getRegionCrossoverFreq (int index) const;
@@ -98,6 +107,7 @@ private:
 
     // Atomic data for audio thread — regions
     std::atomic<int> numRegionsAtomic { 0 };
+    std::atomic<unsigned int> regionVersion { 0 };
     std::array<std::atomic<int>, Constants::kMaxRegions> regionSlotOrder;
     std::array<std::atomic<float>, Constants::kMaxRegionCrossovers> regionCrossoverFreqs;
 };

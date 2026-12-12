@@ -35,6 +35,7 @@ struct MultibandParameters
     std::array<int, Constants::kMaxRegions> regionSlotMap {};       // -1 = gap
     std::array<float, Constants::kMaxRegionCrossovers> regionCrossoverFreqs {};
     int regionCrossoverSlope = 3; // default 24 dB/oct
+    bool regionSnapshotValid = true; // false: region fields may be torn, keep the previous layout
 };
 
 class MultibandEngine

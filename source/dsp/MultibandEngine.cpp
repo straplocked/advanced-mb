@@ -71,8 +71,18 @@ void MultibandEngine::reset()
     mixAmount.setCurrentAndTargetValue(mixAmount.getTargetValue());
 }
 
-void MultibandEngine::updateParameters(const MultibandParameters& params)
+void MultibandEngine::updateParameters(const MultibandParameters& incoming)
 {
+    // A torn region snapshot (UI edited the layout mid-read) keeps the current
+    // layout for this block; everything else still updates.
+    MultibandParameters params = incoming;
+    if (! incoming.regionSnapshotValid)
+    {
+        params.numRegions = numRegions;
+        params.regionSlotMap = currentRegionSlotMap;
+        params.regionCrossoverFreqs = currentCrossoverFreqs;
+    }
+
     const int newNumRegions = std::clamp(params.numRegions, 0, Constants::kMaxRegions);
 
     globalOutputGain.setTargetValue(MathUtils::dbToLinear(params.globalOutput));

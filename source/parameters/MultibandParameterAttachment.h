@@ -81,12 +81,10 @@ public:
             for (int i = 0; i < Constants::kMaxBands; ++i)
                 p.slotOrder[i] = bandManager->getSlotForPosition (i);
 
-            // Populate region data from BandManager atomics
-            p.numRegions = bandManager->getNumRegionsAtomic();
-            for (int i = 0; i < Constants::kMaxRegions; ++i)
-                p.regionSlotMap[i] = bandManager->getRegionSlotForPosition (i);
-            for (int i = 0; i < Constants::kMaxRegionCrossovers; ++i)
-                p.regionCrossoverFreqs[i] = bandManager->getRegionCrossoverFreq (i);
+            // Populate region data from BandManager (consistent snapshot; if
+            // the UI is mid-edit, keep the last consistent layout).
+            p.regionSnapshotValid = bandManager->readRegionSnapshot (p.numRegions, p.regionSlotMap,
+                                                                     p.regionCrossoverFreqs);
 
             // Use first crossover's slope for all region crossovers
             p.regionCrossoverSlope = (int)crossoverSlope[0]->load();
