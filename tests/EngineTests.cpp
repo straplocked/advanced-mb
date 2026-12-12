@@ -226,18 +226,19 @@ public:
                 { true,  -20.0f, 2.0f,  30.0f, -30.0f, -10.0f, "downward expansion 2:1, 10 dB under" },
                 { true,  -20.0f, 2.0f,  -6.0f, -10.0f, 6.0f,   "upward expansion (negative range) limited" },
             };
+            for (int mode : { 0, 1 })
             for (auto& c : cases)
             {
                 MultibandEngine e;
                 e.prepare (sr, 512, 2);
-                auto p = makeParams ({ -1, 0, -1 }, { 300.0f, 3000.0f });
+                auto p = makeParams ({ -1, 0, -1 }, { 300.0f, 3000.0f }, 3, mode);
                 auto& b = p.bands[0];
                 b.expandMode = c.expand; b.threshold = c.thr; b.ratio = c.ratio; b.range = c.range;
                 b.knee = 0.0f; b.attackMs = 1.0f; b.releaseMs = 50.0f; b.bandFrequency = 1000.0f;
                 e.updateParameters (p);
                 // Sine RMS is 3 dB below its peak; detector is peak-based, so feed peak = inDB.
                 const double g = sineGainDB (e, 1000.0f, c.inDB);
-                expectWithinAbsoluteError (g, (double) c.expectedDB, 0.6, c.name);
+                expectWithinAbsoluteError (g, (double) c.expectedDB, 0.6, juce::String (c.name) + (mode == 1 ? " (linear phase)" : ""));
             }
         }
 
@@ -451,15 +452,17 @@ public:
     {
         beginTest ("Worst-case layout (6 bands + 7 gaps) stays well inside real time");
         const double sr = 48000.0;
-        struct Case { const char* name; int slope; float lookahead; };
-        for (auto c : { Case { "13 regions, 24 dB/oct", 3, 0.0f },
-                        Case { "13 regions, 48 dB/oct", 5, 0.0f },
-                        Case { "13 regions, 48 dB/oct, 5 ms lookahead", 5, 5.0f } })
+        struct Case { const char* name; int slope; float lookahead; int mode; };
+        for (auto c : { Case { "13 regions, 24 dB/oct", 3, 0.0f, 0 },
+                        Case { "13 regions, 48 dB/oct", 5, 0.0f, 0 },
+                        Case { "13 regions, 48 dB/oct, 5 ms lookahead", 5, 5.0f, 0 },
+                        Case { "13 regions, linear phase", 3, 0.0f, 1 },
+                        Case { "13 regions, linear phase, 5 ms lookahead", 3, 5.0f, 1 } })
         {
             MultibandEngine e;
             e.prepare (sr, 512, 2);
             auto p = EngineTests::makeParams ({ -1, 0, -1, 1, -1, 2, -1, 3, -1, 4, -1, 5, -1 },
-                                              TestHelpers::logSpaced (12, 40.0f, 16000.0f), c.slope);
+                                              TestHelpers::logSpaced (12, 40.0f, 16000.0f), c.slope, c.mode);
             for (auto& b : p.bands) { b.threshold = -30.0f; b.ratio = 4.0f; b.lookaheadMs = c.lookahead; }
             e.updateParameters (p);
             juce::AudioBuffer<float> buf (2, 512);

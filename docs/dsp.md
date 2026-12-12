@@ -228,10 +228,8 @@ yet processed by `MultibandEngine`:
 
 - `oversample` (the `Oversampler` class exists but is not in the signal path,
   and the engine reports zero latency accordingly)
-- `process_mode`: all three modes currently use the zero-latency IIR crossover
-  described above. `LinearPhaseCrossover` is not used (its direct-form FIR
-  would be far too expensive for 13 regions and needs an FFT convolution
-  rewrite before it can be enabled).
+- `process_mode`: Dynamic Phase and Minimum Phase are currently the same
+  zero-latency IIR crossover; only Linear Phase differs (see below).
 
 Lookahead: the audio path is delayed by the largest lookahead of the active
 bands (reported to the host as latency); each band's detector sees the
@@ -276,6 +274,5 @@ Oversampling is applied before the crossover bank and removed after summing, so 
 
 The plugin offers three crossover phase modes selected by the `process_mode` parameter:
 
-- **Dynamic Phase:** Standard Linkwitz-Riley IIR crossovers. Zero latency (from the crossover), natural phase response. Default mode.
-- **Linear Phase:** FFT-based crossover via `LinearPhaseCrossover`. All bands are perfectly phase-aligned, but introduces latency proportional to the FFT size.
-- **Minimum Phase:** IIR crossovers with minimum-phase characteristics. Low latency with a different phase profile than the dynamic mode.
+- **Dynamic Phase / Minimum Phase:** the phase-compensated IIR crossover described above. Zero latency; the summed bands are an allpass of the input (magnitude-flat). The two modes are currently identical.
+- **Linear Phase:** `LinearPhaseCrossover`, an FFT overlap-save crossover. Each region gets a zero-phase magnitude response built from LR-shaped magnitudes (`|LP| = 1/(1+(f/fc)^p)`, `|HP| = 1-|LP|`, p = slope/6) chained like the IIR cascade, so the regions add up to exactly 1; all kernels share one Blackman window, so the bands sum to a pure delay. Kernel length is 4096 taps at 44.1/48 kHz (8192 at 88.2/96, 16384 at 176.4/192), hop = kernel/4, latency = kernel/2 + hop (3072 samples at 48 kHz), reported to the host. Gaps share one inverse FFT, so the cost is (bands + 1) inverse FFTs per channel per hop. Outputs are keyed by band slot and layout changes are crossfaded over one hop, so the delayed-sum identity holds while editing. Switching to or from Linear Phase changes the latency and restarts the crossover.

@@ -39,12 +39,14 @@ const juce::String AdvancedMBProcessor::getName() const
 void AdvancedMBProcessor::prepareToPlay ( double sampleRate, int samplesPerBlock )
 {
     multibandEngine.prepare ( sampleRate, samplesPerBlock, getTotalNumOutputChannels() );
+    multibandEngine.updateParameters ( paramAttachment.getCurrentParameters() );
+    setLatencySamples ( multibandEngine.getLatencySamples() );
     fftProcessorPre.prepare ( sampleRate, samplesPerBlock );
     fftProcessorPost.prepare ( sampleRate, samplesPerBlock );
     levelMeterData.prepare ( sampleRate );
 
     for ( auto& d : bypassDelay )
-        d.prepare ( (int) std::ceil ( Constants::kMaxLookahead * 0.001 * sampleRate ) );
+        d.prepare ( MultibandEngine::getMaxLatencySamples ( sampleRate ) );
 }
 
 void AdvancedMBProcessor::releaseResources()

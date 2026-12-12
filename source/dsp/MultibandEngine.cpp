@@ -29,11 +29,17 @@ void MultibandEngine::prepare(double sampleRate, int maxBlockSize, int numChanne
     delayedInput.setSize(currentChannels, currentBlockSize);
 
     lookaheadBank.prepare(currentSampleRate, currentBlockSize, currentChannels);
+    linearPhaseBank.prepare(currentSampleRate, currentChannels);
+    for (auto& b : linearPhaseKeyBuffers)
+        b.setSize(currentChannels, currentBlockSize);
     maxLookaheadSamples = (int) std::ceil(Constants::kMaxLookahead * 0.001 * currentSampleRate);
     for (auto& d : inputDelay)
         d.prepare(maxLookaheadSamples);
     for (auto& slot : detectorDelay)
         for (auto& d : slot)
+            d.prepare(maxLookaheadSamples + LinearPhaseCrossover::latencyForSampleRate(currentSampleRate));
+    for (auto& key : keyDelay)
+        for (auto& d : key)
             d.prepare(maxLookaheadSamples);
 
     for (auto* b : { &inputCopy, &dryBuffer, &wetBuffer, &fadeDryBuffer, &fadeWetBuffer, &sidechainCopy, &auditionBuffer })
@@ -63,6 +69,10 @@ void MultibandEngine::reset()
     crossoverBank.reset();
     fadeBank.reset();
     lookaheadBank.reset();
+    linearPhaseBank.reset();
+    for (auto& key : keyDelay)
+        for (auto& d : key)
+            d.reset();
     for (auto& d : inputDelay)
         d.reset();
     for (auto& slot : detectorDelay)
@@ -102,6 +112,25 @@ void MultibandEngine::updateParameters(const MultibandParameters& incoming)
 
     const int newNumRegions = std::clamp(params.numRegions, 0, Constants::kMaxRegions);
 
+    const int newMode = std::clamp(params.processMode, 0, 2);
+    if (newMode != processMode)
+    {
+        // Switching between IIR and linear-phase changes the latency; start
+        // the new path from a clean state.
+        const bool lpChanged = (newMode == 1) != (processMode == 1);
+        processMode = newMode;
+        if (lpChanged && prepared)
+        {
+            linearPhaseBank.reset();
+            crossoverBank.reset();
+            lookaheadBank.reset();
+            fadeSamplesRemaining = 0;
+            for (auto& key : keyDelay)
+                for (auto& d : key)
+                    d.reset();
+        }
+    }
+
     globalOutputGain.setTargetValue(MathUtils::dbToLinear(params.globalOutput));
     mixAmount.setTargetValue(std::clamp(params.mix, 0.0f, 200.0f) * 0.01f);
 
@@ -124,7 +153,7 @@ void MultibandEngine::updateParameters(const MultibandParameters& incoming)
 
         // No crossfade before the first block after prepare/reset: there is
         // no previous output to stay continuous with.
-        if (prepared && processedSinceReset && ! (wasThrough && isThrough))
+        if (prepared && processedSinceReset && ! (wasThrough && isThrough) && processMode != 1)
         {
             // Keep rendering the outgoing topology for a short crossfade.
             fadeBank = crossoverBank;
@@ -155,6 +184,7 @@ void MultibandEngine::updateParameters(const MultibandParameters& incoming)
 
     crossoverBank.configure(std::max(numRegions, 1), currentCrossoverFreqs.data(), params.regionCrossoverSlope);
     lookaheadBank.configure(std::max(numRegions, 1), currentCrossoverFreqs.data(), params.regionCrossoverSlope);
+    linearPhaseBank.configure(numRegions, currentRegionSlotMap, currentCrossoverFreqs.data(), params.regionCrossoverSlope);
 
     // Update band compressors — only those with active user bands
     auditionActive = false;
@@ -223,6 +253,9 @@ const juce::AudioBuffer<float>* MultibandEngine::prepareDetector(int slot, int r
 
     auto& det = detectorBuffers[(size_t) slot];
     const int detDelay = lookaheadSamples - lookaheadSamplesFor(slot);
+    // Sources taken straight from the input/sidechain also need the
+    // linear-phase crossover's delay to line up with the band audio.
+    const int extraDelay = processMode == 1 ? linearPhaseBank.getLatencySamples() : 0;
 
     if (! external && ! freeMode)
     {
@@ -276,8 +309,8 @@ const juce::AudioBuffer<float>* MultibandEngine::prepareDetector(int slot, int r
             if (useHP) { hp.processSample(d[i], l, h); d[i] = h; }
             if (useLP) { lp.processSample(d[i], l, h); d[i] = l; }
         }
-        if (lookaheadSamples > 0)
-            detectorDelay[(size_t) slot][(size_t) ch].process(d, numSamples, detDelay);
+        if (detDelay + extraDelay > 0)
+            detectorDelay[(size_t) slot][(size_t) ch].process(d, numSamples, detDelay + extraDelay);
     }
     return &det;
 }
@@ -288,14 +321,20 @@ int MultibandEngine::lookaheadSamplesFor(int slot) const noexcept
     return std::clamp(la, 0, lookaheadSamples);
 }
 
-void MultibandEngine::renderTopology(CrossoverFilterBank& bank,
+void MultibandEngine::renderTopology(CrossoverFilterBank* bank,
                                      std::array<juce::AudioBuffer<float>, Constants::kMaxRegions>& regions,
                                      int nRegions, const std::array<int, Constants::kMaxRegions>& map,
                                      const juce::AudioBuffer<float>& in,
                                      juce::AudioBuffer<float>& dryOut, juce::AudioBuffer<float>& wetOut,
                                      bool useLastGains, int numChannels, int numSamples) noexcept
 {
-    if (isPassThrough(nRegions, map))
+    if (bank == nullptr)
+    {
+        // Regions were split already (linear-phase mode); 0 regions means a
+        // single gap holding the whole (delayed) signal.
+        nRegions = std::max(nRegions, 1);
+    }
+    else if (isPassThrough(nRegions, map))
     {
         for (int ch = 0; ch < numChannels; ++ch)
         {
@@ -304,8 +343,10 @@ void MultibandEngine::renderTopology(CrossoverFilterBank& bank,
         }
         return;
     }
-
-    bank.process(in, regions);
+    else
+    {
+        bank->process(in, regions);
+    }
 
     for (int ch = 0; ch < numChannels; ++ch)
     {
@@ -378,6 +419,57 @@ void MultibandEngine::renderTopology(CrossoverFilterBank& bank,
     }
 }
 
+void MultibandEngine::splitLinearPhase(int numChannels, int numSamples) noexcept
+{
+    juce::AudioBuffer<float> in(inputCopy.getArrayOfWritePointers(), numChannels, numSamples);
+    linearPhaseBank.process(in, linearPhaseKeyBuffers);
+
+    // Map band identities onto the current regions. Undelayed copies feed the
+    // detectors (lookahead); the audio path gets the lookahead delay per key
+    // so the delay lines stay attached to the same band across layout edits.
+    const int nR = std::max(numRegions, 1);
+    int gapRegion = -1;
+    std::array<bool, LinearPhaseCrossover::kNumKeys> keyMapped {};
+    for (int r = 0; r < nR; ++r)
+    {
+        const int slot = currentRegionSlotMap[(size_t) r];
+        if (slot < 0 && gapRegion < 0)
+            gapRegion = r;
+        if (slot >= 0)
+            keyMapped[(size_t) slot] = true;
+    }
+    if (gapRegion >= 0)
+        keyMapped[(size_t) LinearPhaseCrossover::kGapKey] = true;
+    const int fallback = gapRegion >= 0 ? gapRegion : 0;
+
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        auto& dst = pass == 0 ? lookaheadRegionBuffers : regionBuffers;
+        for (int r = 0; r < nR; ++r)
+            for (int ch = 0; ch < numChannels; ++ch)
+                dst[(size_t) r].clear(ch, 0, numSamples);
+
+        for (int key = 0; key < LinearPhaseCrossover::kNumKeys; ++key)
+        {
+            auto& kb = linearPhaseKeyBuffers[(size_t) key];
+            if (pass == 1)
+                for (int ch = 0; ch < numChannels; ++ch)
+                    keyDelay[(size_t) key][(size_t) ch].process(kb.getWritePointer(ch), numSamples, lookaheadSamples);
+
+            int target = fallback;
+            if (key == LinearPhaseCrossover::kGapKey)
+                target = fallback;
+            else if (keyMapped[(size_t) key])
+                for (int r = 0; r < nR; ++r)
+                    if (currentRegionSlotMap[(size_t) r] == key)
+                        target = r;
+
+            for (int ch = 0; ch < numChannels; ++ch)
+                dst[(size_t) target].addFrom(ch, 0, kb, ch, 0, numSamples);
+        }
+    }
+}
+
 void MultibandEngine::processChunk(float* const* channels, int numChannels, int numSamples,
                                    const float* const* scChannels, int scNumChannels) noexcept
 {
@@ -387,7 +479,8 @@ void MultibandEngine::processChunk(float* const* channels, int numChannels, int 
     for (int ch = 0; ch < numChannels && hasSidechain; ++ch)
         sidechainCopy.copyFrom(ch, 0, scChannels[std::min(ch, scNumChannels - 1)], numSamples);
 
-    const bool through = isPassThrough(numRegions, currentRegionSlotMap);
+    const bool linearPhase = processMode == 1;
+    const bool through = ! linearPhase && isPassThrough(numRegions, currentRegionSlotMap);
 
     if (through && fadeSamplesRemaining <= 0)
     {
@@ -418,7 +511,9 @@ void MultibandEngine::processChunk(float* const* channels, int numChannels, int 
         inputDelay[(size_t) ch].process(delayedInput.getWritePointer(ch), numSamples, lookaheadSamples);
     }
 
-    if (lookaheadSamples > 0 && ! isPassThrough(numRegions, currentRegionSlotMap))
+    if (linearPhase)
+        splitLinearPhase(numChannels, numSamples);
+    else if (lookaheadSamples > 0 && ! isPassThrough(numRegions, currentRegionSlotMap))
         lookaheadBank.process(inputCopy, lookaheadRegionBuffers);
 
     for (auto& comp : bandCompressors)
@@ -428,12 +523,12 @@ void MultibandEngine::processChunk(float* const* channels, int numChannels, int 
         for (int ch = 0; ch < numChannels; ++ch)
             auditionBuffer.clear(ch, 0, numSamples);
 
-    renderTopology(crossoverBank, regionBuffers, numRegions, currentRegionSlotMap,
+    renderTopology(linearPhase ? nullptr : &crossoverBank, regionBuffers, numRegions, currentRegionSlotMap,
                    delayedInput, dryBuffer, wetBuffer, false, numChannels, numSamples);
 
-    if (fadeSamplesRemaining > 0)
+    if (fadeSamplesRemaining > 0 && ! linearPhase)
     {
-        renderTopology(fadeBank, fadeRegionBuffers, fadeNumRegions, fadeRegionSlotMap,
+        renderTopology(&fadeBank, fadeRegionBuffers, fadeNumRegions, fadeRegionSlotMap,
                        delayedInput, fadeDryBuffer, fadeWetBuffer, true, numChannels, numSamples);
 
         const float step = 1.0f / (float) fadeLengthSamples;
@@ -482,7 +577,13 @@ void MultibandEngine::processChunk(float* const* channels, int numChannels, int 
 
 int MultibandEngine::getLatencySamples() const
 {
-    return lookaheadSamples;
+    return lookaheadSamples + (processMode == 1 ? linearPhaseBank.getLatencySamples() : 0);
+}
+
+int MultibandEngine::getMaxLatencySamples(double sampleRate)
+{
+    return (int) std::ceil(Constants::kMaxLookahead * 0.001 * sampleRate)
+           + LinearPhaseCrossover::latencyForSampleRate(sampleRate);
 }
 
 float MultibandEngine::getBandGainReduction(int bandIndex) const

@@ -41,6 +41,7 @@ public:
             juce::Random rng (7);
             juce::MidiBuffer midi;
 
+            for (int mode : { 0, 1 })
             for (int channels : { 2, 1 })
             {
                 juce::AudioProcessor::BusesLayout layout;
@@ -49,6 +50,7 @@ public:
                 layout.outputBuses.add (set);
                 layout.inputBuses.add (juce::AudioChannelSet::disabled());
                 expect (proc.setBusesLayout (layout), "layout should be supported");
+                setParam (proc, "process_mode", (float) mode);
 
                 for (double rate : { 44100.0, 96000.0, 22050.0, 192000.0 })
                 {
@@ -63,7 +65,9 @@ public:
                             proc.processBlock (buf, midi);
                             expect (allFinite (buf), "non-finite output at " + juce::String (rate) + " Hz, block " + juce::String (n));
                         }
-                        expectEquals (proc.getLatencySamples(), 0);
+                        expectEquals (proc.getLatencySamples(), proc.getMultibandEngine().getLatencySamples());
+                        if (mode == 0)
+                            expectEquals (proc.getLatencySamples(), 0);
                         proc.releaseResources();
                     }
                 }

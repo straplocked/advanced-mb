@@ -6,6 +6,7 @@
 #include "TestHelpers.h"
 #include "dsp/CrossoverFilterBank.h"
 #include "dsp/LinkwitzRileyFilter.h"
+#include "dsp/LinearPhaseCrossover.h"
 
 using namespace TestHelpers;
 
@@ -157,4 +158,114 @@ public:
     }
 };
 
+class LinearPhaseCrossoverTests : public juce::UnitTest
+{
+public:
+    LinearPhaseCrossoverTests() : juce::UnitTest ("Linear-phase crossover", "AdvancedMB") {}
+
+    static constexpr double sr = 48000.0;
+    using Keys = std::array<juce::AudioBuffer<float>, LinearPhaseCrossover::kNumKeys>;
+
+    void runTest() override
+    {
+        beginTest ("Bands sum to a pure delay equal to the reported latency; bands are linear phase");
+        for (int slope = 0; slope < 6; ++slope)
+        {
+            LinearPhaseCrossover lp;
+            lp.prepare (sr, 1);
+            std::array<int, Constants::kMaxRegions> map;
+            map.fill (-1);
+            // gap | band0 | gap | band1 | band2 | gap
+            const int layout[] = { -1, 0, -1, 1, 2, -1 };
+            for (int i = 0; i < 6; ++i) map[(size_t) i] = layout[i];
+            float freqs[Constants::kMaxRegionCrossovers] = { 80.0f, 400.0f, 1500.0f, 4000.0f, 12000.0f };
+            lp.configure (6, map, freqs, slope);
+
+            const int total = kFFTSize;
+            juce::AudioBuffer<float> in (1, 512);
+            Keys keys;
+            for (auto& k : keys) k.setSize (1, 512);
+            std::vector<float> sum ((size_t) total, 0.0f), band0 ((size_t) total, 0.0f);
+            for (int pos = 0; pos < total; pos += 512)
+            {
+                in.clear();
+                if (pos == 0) in.setSample (0, 0, 1.0f);
+                lp.process (in, keys);
+                for (int i = 0; i < 512; ++i)
+                {
+                    float s = 0.0f;
+                    for (auto& k : keys) s += k.getSample (0, i);
+                    sum[(size_t) (pos + i)] = s;
+                    band0[(size_t) (pos + i)] = keys[0].getSample (0, i);
+                }
+            }
+            const int lat = lp.getLatencySamples();
+            float maxErr = 0.0f;
+            for (int i = 0; i < total; ++i)
+                maxErr = std::max (maxErr, std::abs (sum[(size_t) i] - (i == lat ? 1.0f : 0.0f)));
+            expect (maxErr < 1.0e-5f, "slope " + juce::String (slope) + ": sum differs from a delayed impulse by " + juce::String (maxErr));
+
+            float asym = 0.0f, peak = 0.0f;
+            for (int n = 0; n < lat; ++n)
+            {
+                asym = std::max (asym, std::abs (band0[(size_t) (lat + n)] - band0[(size_t) (lat - n)]));
+                peak = std::max (peak, std::abs (band0[(size_t) (lat + n)]));
+            }
+            expect (asym < 1.0e-5f * std::max (1.0f, peak), "band impulse response must be symmetric (linear phase)");
+
+            // Band 0 (80-400 Hz) at its upper crossover: LR-like -6 dB times the
+            // lower crossover's high-pass magnitude at 400 Hz.
+            auto B = spectrum (band0);
+            const size_t k = (size_t) std::round (400.0 * kFFTSize / sr);
+            const double db = 20.0 * std::log10 (std::abs (B[k]));
+            const double e[] = { 1, 2, 3, 4, 6, 8 };
+            const double hp80 = 1.0 - 1.0 / (1.0 + std::pow (400.0 / 80.0, e[slope]));
+            expectWithinAbsoluteError (db, 20.0 * std::log10 (0.5 * hp80), 0.5, "band edge level, slope " + juce::String (slope));
+        }
+
+        beginTest ("Layout changes crossfade without breaking the delayed-sum identity");
+        {
+            LinearPhaseCrossover lp;
+            lp.prepare (sr, 2);
+            std::array<int, Constants::kMaxRegions> one, two;
+            one.fill (-1); two.fill (-1);
+            one[1] = 0;                 // gap | band0 | gap
+            two[1] = 0; two[3] = 1;     // gap | band0 | gap | band1 | gap
+            float f1[Constants::kMaxRegionCrossovers] = { 200.0f, 2000.0f };
+            float f2[Constants::kMaxRegionCrossovers] = { 200.0f, 2000.0f, 5000.0f, 9000.0f };
+            Keys keys;
+            for (auto& k : keys) k.setSize (2, 256);
+            juce::AudioBuffer<float> in (2, 256);
+            std::vector<float> x, y;
+            for (int block = 0; block < 400; ++block)
+            {
+                if (block % 50 == 0)
+                {
+                    if ((block / 50) % 2) lp.configure (5, two, f2, 3);
+                    else                  lp.configure (3, one, f1, 3);
+                }
+                for (int i = 0; i < 256; ++i)
+                {
+                    const float v = 0.5f * std::sin (0.031f * (float) (block * 256 + i)) + 0.2f * std::sin (0.6f * (float) (block * 256 + i));
+                    in.setSample (0, i, v); in.setSample (1, i, v);
+                    x.push_back (v);
+                }
+                lp.process (in, keys);
+                for (int i = 0; i < 256; ++i)
+                {
+                    float s = 0.0f;
+                    for (auto& k : keys) s += k.getSample (0, i);
+                    y.push_back (s);
+                }
+            }
+            const int lat = lp.getLatencySamples();
+            float maxErr = 0.0f;
+            for (size_t i = (size_t) lat + 8192; i < y.size(); ++i)
+                maxErr = std::max (maxErr, std::abs (y[i] - x[i - (size_t) lat]));
+            expect (maxErr < 1.0e-4f, "sum deviates from the delayed input during layout changes by " + juce::String (maxErr));
+        }
+    }
+};
+
 static CrossoverTests crossoverTests;
+static LinearPhaseCrossoverTests linearPhaseCrossoverTests;

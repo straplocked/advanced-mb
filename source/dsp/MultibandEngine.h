@@ -8,6 +8,7 @@
 #include "BandCompressorCore.h"
 #include "MidSideProcessor.h"
 #include "DelayLine.h"
+#include "LinearPhaseCrossover.h"
 #include "../utils/Constants.h"
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <array>
@@ -52,10 +53,14 @@ public:
         with the same number of samples; used by bands with SC External on. */
     void process(juce::AudioBuffer<float>& buffer, const juce::AudioBuffer<float>* sidechain = nullptr);
 
-    /** Latency actually introduced by process(): the crossover is zero-latency
-        IIR in every mode; the only delay is the band lookahead (the largest
-        lookahead of the active bands). */
+    /** Latency actually introduced by process(): the band lookahead (largest
+        lookahead of the active bands) plus, in Linear Phase mode, the FFT
+        crossover's delay. Dynamic/Minimum Phase use the zero-latency IIR
+        crossover. */
     int getLatencySamples() const;
+
+    /** Upper bound of getLatencySamples() at a sample rate (for bypass delay sizing). */
+    static int getMaxLatencySamples(double sampleRate);
 
     /** Length of the crossfade used when bands are added/removed. */
     static constexpr double kTopologyFadeSeconds = 0.03;
@@ -79,11 +84,15 @@ private:
 
     int lookaheadSamplesFor(int slot) const noexcept;
 
+    /** Linear-phase mode: split inputCopy into regionBuffers (audio path,
+        lookahead-delayed) and lookaheadRegionBuffers (detectors). */
+    void splitLinearPhase(int numChannels, int numSamples) noexcept;
+
     /** Splits `in` with `bank`, writes the phase-aligned unprocessed sum to
         `dryOut` and the processed sum to `wetOut`. When useLastGains is true
         the band compressors are not run; their last gain curves are applied
         instead (used for the outgoing path of a topology crossfade). */
-    void renderTopology(CrossoverFilterBank& bank,
+    void renderTopology(CrossoverFilterBank* bank,
                         std::array<juce::AudioBuffer<float>, Constants::kMaxRegions>& regions,
                         int nRegions, const std::array<int, Constants::kMaxRegions>& map,
                         const juce::AudioBuffer<float>& in,
@@ -112,6 +121,12 @@ private:
     std::array<DelayLine, 2> inputDelay;
     std::array<std::array<DelayLine, 2>, Constants::kMaxBands> detectorDelay;
     juce::AudioBuffer<float> delayedInput;
+
+    // Linear-phase mode (process_mode == 1)
+    int processMode = 0;
+    LinearPhaseCrossover linearPhaseBank;
+    std::array<juce::AudioBuffer<float>, LinearPhaseCrossover::kNumKeys> linearPhaseKeyBuffers;
+    std::array<std::array<DelayLine, 2>, LinearPhaseCrossover::kNumKeys> keyDelay;
 
     std::array<juce::AudioBuffer<float>, Constants::kMaxRegions> regionBuffers;
     std::array<juce::AudioBuffer<float>, Constants::kMaxRegions> fadeRegionBuffers;
