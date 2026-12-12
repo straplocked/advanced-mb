@@ -75,7 +75,15 @@ void MultibandEngine::updateParameters(const MultibandParameters& params)
     {
         int slot = currentRegionSlotMap[r];
         if (slot >= 0 && slot < Constants::kMaxBands)
-            bandCompressors[slot].updateParameters(params.bands[slot]);
+        {
+            // Feed the band's real centre frequency to the envelope's
+            // frequency-dependent timing (it used to be stuck at 1 kHz).
+            float lo = (r > 0) ? params.regionCrossoverFreqs[(size_t)(r - 1)] : Constants::kMinFrequency;
+            float hi = (r < numRC) ? params.regionCrossoverFreqs[(size_t)r] : Constants::kMaxFrequency;
+            auto bandParams = params.bands[slot];
+            bandParams.bandFrequency = std::sqrt(std::max(lo, 1.0f) * std::max(hi, 1.0f));
+            bandCompressors[slot].updateParameters(bandParams);
+        }
     }
 
     oversampler.setFactor(params.oversampleIndex);
@@ -149,4 +157,12 @@ float MultibandEngine::getBandGainReduction(int bandIndex) const
         return 0.0f;
 
     return bandCompressors[bandIndex].getCurrentGainReduction();
+}
+
+float MultibandEngine::getBandDetectorLevel(int bandIndex) const
+{
+    if (bandIndex < 0 || bandIndex >= Constants::kMaxBands)
+        return -100.0f;
+
+    return bandCompressors[bandIndex].getCurrentDetectorLevel();
 }

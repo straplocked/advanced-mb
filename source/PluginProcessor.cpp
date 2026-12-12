@@ -10,6 +10,7 @@
  */
 
 #include "PluginProcessor.h"
+#include "parameters/StateMigration.h"
 #include "PluginEditor.h"
 
 //==============================================================================
@@ -21,6 +22,7 @@ AdvancedMBProcessor::AdvancedMBProcessor()
       apvts ( *this, &undoManager, "AdvancedMBState", ParameterLayout::createLayout() ),
       presetManager ( apvts )
 {
+    StateMigration::stampCurrentVersion ( apvts.state );
     paramAttachment.init ( apvts );
     bandManager.init ( apvts );
     paramAttachment.setBandManager ( &bandManager );
@@ -158,6 +160,7 @@ void AdvancedMBProcessor::setStateInformation ( const void* data, int sizeInByte
     if ( xml != nullptr && xml->hasTagName ( apvts.state.getType() ) )
     {
         auto state = juce::ValueTree::fromXml ( *xml );
+        StateMigration::migrate ( state );
         bandManager.readFromState ( state );
         apvts.replaceState ( state );
     }
@@ -184,6 +187,11 @@ FFTProcessor& AdvancedMBProcessor::getPostFFT()
 float AdvancedMBProcessor::getBandGainReduction ( int bandIndex ) const
 {
     return multibandEngine.getBandGainReduction ( bandIndex );
+}
+
+float AdvancedMBProcessor::getBandDetectorLevel ( int bandIndex ) const
+{
+    return multibandEngine.getBandDetectorLevel ( bandIndex );
 }
 
 //==============================================================================

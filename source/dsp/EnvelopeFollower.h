@@ -25,6 +25,10 @@ public:
 
     float processSample(float targetGR);
 
+    /** Expanders open (gain rises) as the level rises, so "attack" is the
+        upward move for them. Compressors attack on the downward move. */
+    void setGainRisesWithLevel(bool rises) { attackIsUpward = rises; }
+
 private:
     void updateCoefficients();
 
@@ -36,4 +40,5 @@ private:
     float attackCoeff = 0.0f;
     float releaseCoeff = 0.0f;
     float currentGR = 0.0f;
+    bool attackIsUpward = false;
 };

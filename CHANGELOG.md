@@ -2,6 +2,29 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- Threshold did nothing in Compress mode when Range was negative. The DSP ignored
+  the Range sign, so a negative Range turned the band into a fixed boost. Range now
+  works like Pro-MB: negative = downward, positive = upward compression/expansion.
+- Expand mode attack and release were swapped (the gate opened at the release speed).
+- Auto gain fully cancelled threshold changes; it now compensates half the
+  full-scale reduction, so the threshold stays audible.
+- Envelope timing now uses each band's real centre frequency instead of a fixed 1 kHz.
+
+### Added
+- Per-band threshold line on the display (drag it, Shift for fine) with the band's
+  live detector level and a highlight while the band is working.
+- Gain-change display shows upward boosts as well as cuts.
+- DSP regression tests (`-DADVANCED_MB_BUILD_TESTS=ON`).
+
+### Changed
+- New bands start at ratio 4:1 and range -30 dB (threshold 0 dB) instead of 1:1 and
+  0 dB, so dragging the threshold works straight away. The threshold label says
+  when ratio or range is what's keeping a band idle.
+- Range defaults to -30 dB. Old sessions and presets are migrated on load.
+
 ## [0.1.0] - 2026-02-12
 
 ### Added

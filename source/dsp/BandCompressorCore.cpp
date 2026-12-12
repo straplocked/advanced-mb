@@ -25,7 +25,8 @@ void BandCompressorCore::reset()
     levelDetectorR.reset();
     envelopeL.reset();
     envelopeR.reset();
-    currentGainReductionDB = 0.0f;
+    currentGainReductionDB.store(0.0f);
+    currentDetectorDB.store(-100.0f);
 }
 
 void BandCompressorCore::updateParameters(const BandCompressorParameters& params)
@@ -35,9 +36,11 @@ void BandCompressorCore::updateParameters(const BandCompressorParameters& params
 
     gainComputer.setParameters(params.threshold, params.ratio, params.knee, params.range);
     gainComputer.setExpandMode(params.expandMode);
+    envelopeL.setGainRisesWithLevel(gainComputer.gainRisesWithLevel());
+    envelopeR.setGainRisesWithLevel(gainComputer.gainRisesWithLevel());
 
     float totalOutputDB = params.outputGain;
-    if (params.autoGain && !params.expandMode)
+    if (params.autoGain)
         totalOutputDB += gainComputer.computeAutoMakeupGain();
     outputGainLinear = MathUtils::dbToLinear(totalOutputDB);
 
@@ -54,7 +57,8 @@ float BandCompressorCore::process(juce::AudioBuffer<float>& buffer)
 {
     if (!enabled)
     {
-        currentGainReductionDB = 0.0f;
+        currentGainReductionDB.store(0.0f, std::memory_order_relaxed);
+        currentDetectorDB.store(-100.0f, std::memory_order_relaxed);
         return 0.0f;
     }
 
@@ -62,7 +66,8 @@ float BandCompressorCore::process(juce::AudioBuffer<float>& buffer)
     const int numChannels = buffer.getNumChannels();
     const bool isStereo = numChannels >= 2;
 
-    float peakGR = 0.0f;
+    float peakGR = 0.0f;      // signed gain change with the largest magnitude
+    float peakLevelDB = -100.0f;
 
     float* leftData = buffer.getWritePointer(0);
     float* rightData = isStereo ? buffer.getWritePointer(1) : nullptr;
@@ -98,9 +103,11 @@ float BandCompressorCore::process(juce::AudioBuffer<float>& buffer)
             linkedDBR = levelDBR + linkFactor * (maxDB - levelDBR);
         }
 
-        // 3. Compute gain reduction via GainComputer
-        float grL = gainComputer.computeGainReduction(linkedDBL);
-        float grR = gainComputer.computeGainReduction(linkedDBR);
+        peakLevelDB = std::max(peakLevelDB, std::max(linkedDBL, linkedDBR));
+
+        // 3. Compute the signed gain change via GainComputer
+        float grL = gainComputer.computeGainChange(linkedDBL);
+        float grR = gainComputer.computeGainChange(linkedDBR);
 
         // 4. Smooth via EnvelopeFollower
         float smoothedGRL = envelopeL.processSample(grL);
@@ -119,12 +126,15 @@ float BandCompressorCore::process(juce::AudioBuffer<float>& buffer)
         if (isStereo)
             rightData[i] *= outputGainLinear;
 
-        // 7. Track gain reduction for metering (use the more aggressive of the two)
-        float sampleGR = isStereo ? std::min(smoothedGRL, smoothedGRR) : smoothedGRL;
-        if (sampleGR < peakGR)
+        // 7. Track the gain change for metering (largest magnitude wins)
+        float sampleGR = smoothedGRL;
+        if (isStereo && std::abs(smoothedGRR) > std::abs(sampleGR))
+            sampleGR = smoothedGRR;
+        if (std::abs(sampleGR) > std::abs(peakGR))
             peakGR = sampleGR;
     }
 
-    currentGainReductionDB = peakGR;
-    return currentGainReductionDB;
+    currentGainReductionDB.store(peakGR, std::memory_order_relaxed);
+    currentDetectorDB.store(std::max(peakLevelDB, -100.0f), std::memory_order_relaxed);
+    return peakGR;
 }

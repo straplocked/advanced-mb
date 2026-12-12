@@ -44,10 +44,11 @@ namespace Constants
     constexpr float kMaxThreshold = 0.0f;
     constexpr float kDefaultThreshold = -20.0f;
 
-    // Range (dB) - controls max gain reduction/expansion
+    // Range (dB) - max gain change; the sign picks the direction like Pro-MB
+    // (negative = downward compression/expansion, positive = upward)
     constexpr float kMinRange = -30.0f;
     constexpr float kMaxRange = 30.0f;
-    constexpr float kDefaultRange = 30.0f;
+    constexpr float kDefaultRange = -30.0f;
 
     // Ratio
     constexpr float kMinRatio = 1.0f;

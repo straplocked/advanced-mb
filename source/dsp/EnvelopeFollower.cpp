@@ -57,17 +57,11 @@ void EnvelopeFollower::updateCoefficients()
 
 float EnvelopeFollower::processSample(float targetGR)
 {
-    // Simple one-pole attack/release envelope follower
-    // targetGR is negative (gain reduction in dB)
-    // "Attack" = moving towards more gain reduction (more negative)
-    // "Release" = moving towards less gain reduction (less negative / towards 0)
-
-    float coeff;
-
-    if (targetGR < currentGR)
-        coeff = attackCoeff;   // Signal needs more gain reduction -> attack
-    else
-        coeff = releaseCoeff;  // Signal needs less gain reduction -> release
+    // One-pole attack/release smoothing of the signed gain change (dB).
+    // "Attack" is the move that follows a rising input level: the gain goes
+    // down for compressors (downward and upward) and up for expanders.
+    const bool movingUp = targetGR > currentGR;
+    const float coeff = (movingUp == attackIsUpward) ? attackCoeff : releaseCoeff;
 
     currentGR = coeff * currentGR + (1.0f - coeff) * targetGR;
     return currentGR;

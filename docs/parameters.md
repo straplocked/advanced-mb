@@ -41,8 +41,8 @@ Each band is identified by index 0-5. Parameter IDs follow the pattern `band{i}_
 |----------------|----------------------|---------|------------------------------------------|-------------|--------------------------------------------|
 | `enabled`      | Band {i+1} Enabled   | Bool    | On / Off                                 | On          | Bypass this band's compressor              |
 | `mode`         | Band {i+1} Mode      | Choice  | Compress, Expand                         | Compress    | Downward compression or downward expansion |
-| `threshold`    | Band {i+1} Threshold | Float   | -90.0 .. 0.0 dB (step 0.1)              | -20.0 dB    | Level above/below which processing begins  |
-| `range`        | Band {i+1} Range     | Float   | -30.0 .. +30.0 dB (step 0.1)            | 30.0 dB     | Maximum gain reduction/expansion           |
+| `threshold`    | Band {i+1} Threshold | Float   | -90.0 .. 0.0 dB (step 0.1)              | -20.0 dB    | Band detector level (dBFS) where processing starts. Shown and draggable as a dashed line on the display's analyser axis. |
+| `range`        | Band {i+1} Range     | Float   | -30.0 .. +30.0 dB (step 0.1)            | -30.0 dB    | Max gain change; sign = direction (Pro-MB style): negative = downward compression/expansion, positive = upward. 0 = off. States saved before Dec 2026 are migrated to negative (downward). |
 | `ratio`        | Band {i+1} Ratio     | Float   | 1.0 .. 100.0 :1 (step 0.01, skew 0.3)  | 4.0 :1      | Compression/expansion ratio. Skewed for fine control at low ratios. |
 | `attack`       | Band {i+1} Attack    | Float   | 0.0 .. 100.0 % (step 0.1)               | 50.0 %      | Percentage-based attack speed (see DSP docs) |
 | `release`      | Band {i+1} Release   | Float   | 0.0 .. 100.0 % (step 0.1)               | 50.0 %      | Percentage-based release speed (see DSP docs) |

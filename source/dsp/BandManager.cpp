@@ -409,11 +409,14 @@ void BandManager::resetSlotToDefaults (int slotIndex)
             param->setValueNotifyingHost (value ? 1.0f : 0.0f);
     };
 
-    // Transparent defaults: threshold 0 dB, ratio 1:1, range 0 dB means
-    // no compression/expansion is applied.
+    // New bands start (nearly) transparent but ready to work: threshold at
+    // 0 dBFS, a real ratio and a downward range. Dragging the threshold line
+    // down into the band's level is then all it takes to hear compression.
+    // (They used to start at ratio 1:1 and range 0 dB, so the threshold did
+    // nothing until two other controls had been changed first.)
     setFloat (ParameterIDs::Band::threshold,  0.0f);
-    setFloat (ParameterIDs::Band::ratio,      1.0f);
-    setFloat (ParameterIDs::Band::range,      0.0f);
+    setFloat (ParameterIDs::Band::ratio,      Constants::kDefaultRatio);
+    setFloat (ParameterIDs::Band::range,      Constants::kDefaultRange);
     setFloat (ParameterIDs::Band::attack,     Constants::kDefaultAttackMs);
     setFloat (ParameterIDs::Band::release,    Constants::kDefaultReleaseMs);
     setFloat (ParameterIDs::Band::outputGain, 0.0f);

@@ -72,6 +72,7 @@ private:
     void drawSpectrum ( juce::Graphics& g );
     void drawBandRegions ( juce::Graphics& g );
     void drawGainReduction ( juce::Graphics& g );
+    void drawThresholds ( juce::Graphics& g );
     void drawRangeRegions ( juce::Graphics& g );
     void drawOutputCurve ( juce::Graphics& g );
     void drawCrossovers ( juce::Graphics& g );
@@ -84,6 +85,7 @@ private:
     int crossoverHandleAtPoint ( juce::Point<float> point ) const;
     int controlDotAtPoint ( juce::Point<float> point ) const;
     int rangeBoundaryAtPoint ( juce::Point<float> point ) const;
+    int thresholdLineAtPoint ( juce::Point<float> point ) const;
     int smButtonAtPoint ( juce::Point<float> point, bool& isSolo ) const;
 
     /** Get the output curve dB and range boundary dB at a band's centre. */
@@ -115,6 +117,8 @@ private:
     int draggingCrossover = -1;     // -1 = not dragging
     int draggingControlDot = -1;    // -1 = not dragging a control dot
     int draggingRangeBand = -1;     // -1 = not dragging a range boundary
+    int draggingThresholdBand = -1; // -1 = not dragging a threshold line
+    float thresholdDragOffsetDB = 0.0f;
     bool draggingLeftEdge = false;  // true = dragging left edge, false = right
 
     // Hover state
@@ -122,6 +126,7 @@ private:
     int hoveredCrossover = -1;
     int hoveredControlDot = -1;
     int hoveredRange = -1;
+    int hoveredThreshold = -1;
 
     // Hover preview for band creation
     bool showingHoverPreview = false;
@@ -175,6 +180,10 @@ private:
     std::array<float, Constants::kMaxBands> smoothedGR = {};
     static constexpr float kGRSmoothingAttack = 0.4f;   // fast attack (respond quickly to compression)
     static constexpr float kGRSmoothingRelease = 0.08f;  // slow release (smooth visual decay)
+
+    // Per-band smoothed detector level (dBFS) for the threshold display
+    std::array<float, Constants::kMaxBands> smoothedLevel {};
+    static constexpr float kLevelFloorDB = -100.0f;
 
     // Cached spectrum path data (updated per timer tick) ------------------
     pfs::SpectrumVisualiser visualiserPre;

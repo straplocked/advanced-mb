@@ -69,6 +69,7 @@ public:
 
     // Per-band gain reduction for metering in the editor
     float getBandGainReduction ( int bandIndex ) const;
+    float getBandDetectorLevel ( int bandIndex ) const;
 
     // A/B state comparison
     void copyToA();

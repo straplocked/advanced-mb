@@ -8,70 +8,99 @@
 #include <algorithm>
 #include <cmath>
 
+/**
+ * Static gain curve for one band.
+ *
+ * Range follows the Pro-MB convention: its sign picks the direction and its
+ * magnitude caps the amount of gain change.
+ *
+ *   Compress, range < 0 : downward compression (cut above threshold)
+ *   Compress, range > 0 : upward compression   (boost below threshold)
+ *   Expand,   range < 0 : downward expansion   (cut below threshold, gate)
+ *   Expand,   range > 0 : upward expansion     (boost above threshold)
+ *
+ * The returned value is the signed gain change in dB.
+ */
 class GainComputer
 {
 public:
     GainComputer() = default;
 
-    void setParameters(float newThreshold, float newRatio, float newKnee, float newRange)
+    void setParameters ( float newThreshold, float newRatio, float newKnee, float newRange )
     {
         threshold = newThreshold;
-        ratio = newRatio;
-        knee = newKnee;
+        ratio = std::max ( newRatio, 1.0f );
+        knee = std::max ( newKnee, 0.0f );
         range = newRange;
     }
 
-    void setExpandMode(bool enabled) { expandMode = enabled; }
+    void setExpandMode ( bool enabled ) { expandMode = enabled; }
+    bool isExpandMode() const { return expandMode; }
 
-    // Returns gain change in dB
-    // Compress mode: negative (gain reduction)
-    // Expand mode: negative below threshold (downward expansion/gating)
-    float computeGainReduction(float inputDB) const
+    /** True when a rising input level makes the gain go up (expansion). */
+    bool gainRisesWithLevel() const { return expandMode; }
+
+    /** Signed gain change in dB for a detector level in dBFS. */
+    float computeGainChange ( float inputDB ) const
     {
-        if (expandMode)
-            return computeExpansion(inputDB);
-        return CompressorMath::computeGainReduction(inputDB, threshold, ratio, knee, range);
+        const float maxChange = std::abs ( range );
+
+        if ( maxChange < 1.0e-3f || ratio <= 1.0f )
+            return 0.0f;
+
+        const bool upward = range > 0.0f;
+
+        if ( ! expandMode )
+        {
+            if ( upward )
+                return CompressorMath::computeUpwardGain ( inputDB, threshold, ratio, knee, maxChange );
+
+            return CompressorMath::computeGainReduction ( inputDB, threshold, ratio, knee, maxChange );
+        }
+
+        if ( upward )
+            return std::min ( expansionAmount ( inputDB - threshold ), maxChange );
+
+        return -std::min ( expansionAmount ( threshold - inputDB ), maxChange );
     }
 
+    /** Kept for callers that still use the old name. */
+    float computeGainReduction ( float inputDB ) const { return computeGainChange ( inputDB ); }
+
+    /**
+     * Make-up gain for downward compression. Compensates half of the
+     * reduction a full-scale signal would get, so lowering the threshold is
+     * still clearly audible (full compensation would cancel it out).
+     */
     float computeAutoMakeupGain() const
     {
-        if (ratio <= 1.0f)
+        if ( expandMode || range >= 0.0f )
             return 0.0f;
-        return -threshold * (1.0f - 1.0f / ratio);
+
+        return -0.5f * computeGainChange ( 0.0f );
     }
 
     float getThreshold() const { return threshold; }
 
 private:
-    float computeExpansion(float inputDB) const
+    /** Expansion amount (positive dB) for a level `over` dB past the threshold. */
+    float expansionAmount ( float over ) const
     {
-        // Downward expansion: reduce gain when signal is below threshold
-        float halfKnee = knee * 0.5f;
-        float expansionDB;
+        const float halfKnee = knee * 0.5f;
 
-        if (inputDB >= threshold + halfKnee)
-        {
-            expansionDB = 0.0f; // Above threshold: no expansion
-        }
-        else if (inputDB <= threshold - halfKnee)
-        {
-            float deficit = threshold - inputDB;
-            expansionDB = deficit * (ratio - 1.0f); // Expand by ratio
-        }
-        else
-        {
-            // Knee region
-            float x = threshold + halfKnee - inputDB;
-            expansionDB = (ratio - 1.0f) * x * x / (2.0f * knee);
-        }
+        if ( over <= -halfKnee )
+            return 0.0f;
 
-        expansionDB = std::min(expansionDB, std::abs(range));
-        return -expansionDB; // Negative = gain reduction
+        if ( over >= halfKnee || knee <= 0.0f )
+            return over * ( ratio - 1.0f );
+
+        const float x = over + halfKnee;
+        return ( ratio - 1.0f ) * x * x / ( 2.0f * knee );
     }
 
     float threshold = -20.0f;
     float ratio = 4.0f;
     float knee = 6.0f;
-    float range = 30.0f;
+    float range = -30.0f;
     bool expandMode = false;
 };
