@@ -12,9 +12,8 @@
 #include "MultibandDisplay.h"
 #include "../../PluginProcessor.h"
 #include "../../utils/FrequencyUtils.h"
-#include "../LookAndFeel/Fonts.h"
+#include <pfs_core/pfs_core.h>
 #include "../../parameters/ParameterIDs.h"
-#include "ui/LookAndFeel/ValueText.h"
 
 //==============================================================================
 MultibandDisplay::MultibandDisplay()
@@ -382,8 +381,8 @@ void MultibandDisplay::drawThresholds ( juce::Graphics& g )
         g.drawDashedLine ( juce::Line<float> ( x0, thrY, x1, thrY ), dashes, 2, thickness );
 
         // 4. Value label at the right end of the line
-        g.setFont ( Fonts::getBody ( 10.0f ) );
-        juce::String text = "THR " + ValueText::fixed (bp.threshold, 1) + " dBFS";
+        g.setFont ( pfs::Fonts::getBody ( 10.0f ) );
+        juce::String text = "THR " + pfs::ValueText::fixed (bp.threshold, 1) + " dBFS";
         if ( ! hasRange )
             text << ( bp.ratio <= 1.0f ? "  (ratio 1:1)" : "  (range 0)" );
         const int textW = juce::roundToInt ( juce::GlyphArrangement::getStringWidth ( g.getCurrentFont(), text ) ) + 8;
@@ -929,7 +928,7 @@ void MultibandDisplay::drawCrossovers ( juce::Graphics& g )
     if ( showingFreqTooltip && draggingCrossover >= 0 )
     {
         juce::String freqText = FrequencyUtils::formatFrequency ( tooltipFreq );
-        g.setFont ( Fonts::getBody ( 11.0f ) );
+        g.setFont ( pfs::Fonts::getBody ( 11.0f ) );
 
         int textW = juce::roundToInt ( juce::GlyphArrangement::getStringWidth ( g.getCurrentFont(), freqText ) ) + 10;
         int textH = 18;
@@ -950,7 +949,7 @@ void MultibandDisplay::drawCrossovers ( juce::Graphics& g )
     // Range tooltip during range boundary drag
     if ( showingRangeTooltip && draggingRangeBand >= 0 )
     {
-        g.setFont ( Fonts::getBody ( 11.0f ) );
+        g.setFont ( pfs::Fonts::getBody ( 11.0f ) );
 
         int textW = juce::roundToInt ( juce::GlyphArrangement::getStringWidth ( g.getCurrentFont(), rangeTooltipText ) ) + 10;
         int textH = 18;
@@ -1072,7 +1071,7 @@ void MultibandDisplay::drawBandButtons ( juce::Graphics& g )
     if ( numBands < 1 )
         return;
 
-    g.setFont ( Fonts::getBold ( 9.0f ) );
+    g.setFont ( pfs::Fonts::getBold ( 9.0f ) );
 
     for ( int b = 0; b < numBands; ++b )
     {
@@ -1162,7 +1161,7 @@ void MultibandDisplay::drawHoverPreview ( juce::Graphics& g )
 
 void MultibandDisplay::drawAxisLabels ( juce::Graphics& g )
 {
-    g.setFont ( Fonts::getBody ( 10.0f ) );
+    g.setFont ( pfs::Fonts::getBody ( 10.0f ) );
     g.setColour ( ColourPalette::axisText );
 
     const float h = static_cast<float> ( getHeight() );
@@ -1841,7 +1840,7 @@ void MultibandDisplay::mouseDrag ( const juce::MouseEvent& e )
 
         // Update tooltip
         juce::String prefix = ( newRange >= 0.0f ) ? "+" : "";
-        rangeTooltipText = "Range: " + prefix + ValueText::fixed (newRange, 1) + " dB";
+        rangeTooltipText = "Range: " + prefix + pfs::ValueText::fixed (newRange, 1) + " dB";
         tooltipX = e.position.x;
         tooltipY = e.position.y;
         showingRangeTooltip = true;

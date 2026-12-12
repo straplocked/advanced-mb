@@ -4,3 +4,6 @@
 [submodule "libs/clap-juce-extensions"]
 	path = libs/clap-juce-extensions
 	url = https://github.com/free-audio/clap-juce-extensions.git
+[submodule "libs/pfs-core"]
+	path = libs/pfs-core
+	url = https://github.com/straplocked/pfs-core

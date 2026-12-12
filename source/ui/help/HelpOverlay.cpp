@@ -10,7 +10,7 @@
  */
 
 #include "HelpOverlay.h"
-#include "../LookAndFeel/Fonts.h"
+#include <pfs_core/pfs_core.h>
 
 HelpOverlay::HelpOverlay()
 {
@@ -115,11 +115,11 @@ void HelpOverlay::drawHelpTooltip ( juce::Graphics& g, const juce::String& text,
     const float padding     = 8.0f;
     const float vertPadding = 5.0f;
 
-    g.setFont (Fonts::getBody (12.0f));
+    g.setFont (pfs::Fonts::getBody (12.0f));
 
     // Measure text with wrapping
     juce::AttributedString attrText;
-    attrText.append ( text, Fonts::getBody ( 12.0f ), ColourPalette::textBright );
+    attrText.append ( text, pfs::Fonts::getBody ( 12.0f ), ColourPalette::textBright );
     attrText.setJustification ( juce::Justification::centredLeft );
 
     juce::TextLayout layout;
