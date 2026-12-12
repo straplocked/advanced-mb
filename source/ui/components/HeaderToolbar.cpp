@@ -51,8 +51,9 @@ HeaderToolbar::HeaderToolbar ( AdvancedMBProcessor& p )
     abButton.onClick = [this]
     {
         processor.swapAB();
-        abButton.setButtonText ( abButton.getButtonText() == "A" ? "B" : "A" );
+        abButton.setButtonText ( processor.isSlotAActive() ? "A" : "B" );
     };
+    abButton.setButtonText ( processor.isSlotAActive() ? "A" : "B" );
 
     // ========================= MIDI Learn =========================
     midiLearnButton.setComponentID ( "header.midiLearn" );

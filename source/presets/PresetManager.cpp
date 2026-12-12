@@ -255,6 +255,8 @@ bool PresetManager::exportPresetToJSON ( int presetIndex, const juce::File& file
     applyPreset ( presetIndex );
 
     auto state = apvts.copyState();
+    if ( bandManager != nullptr )
+        bandManager->writeToState ( state );
     auto xml = state.createXml();
     if ( xml == nullptr )
         return false;
@@ -352,6 +354,8 @@ void PresetManager::loadFactoryPreset ( const juce::String& name )
 void PresetManager::saveStateToFile ( const juce::File& file )
 {
     auto state = apvts.copyState();
+    if ( bandManager != nullptr )
+        bandManager->writeToState ( state );
     auto paramXml = state.createXml();
     if ( paramXml == nullptr )
         return;
@@ -378,6 +382,8 @@ bool PresetManager::loadStateFromFile ( const juce::File& file )
             auto newState = juce::ValueTree::fromXml ( *paramXml );
             if ( newState.isValid() )
             {
+                if ( bandManager != nullptr )
+                    bandManager->readFromState ( newState );
                 apvts.replaceState ( newState );
                 return true;
             }
@@ -389,6 +395,8 @@ bool PresetManager::loadStateFromFile ( const juce::File& file )
     auto newState = juce::ValueTree::fromXml ( *xml );
     if ( newState.isValid() )
     {
+        if ( bandManager != nullptr )
+            bandManager->readFromState ( newState );
         apvts.replaceState ( newState );
         return true;
     }
@@ -409,8 +417,35 @@ void PresetManager::applyFactoryPresetValues ( const juce::String& name )
         if ( fp.name != name )
             continue;
 
+        // Factory presets only list the values they care about: start from
+        // defaults so nothing leaks in from the previous state (e.g. an
+        // auditioned band, sidechain routing or lookahead).
+        for ( auto* param : apvts.processor.getParameters() )
+            if ( auto* ranged = dynamic_cast<juce::RangedAudioParameter*> ( param ) )
+                if ( ranged->getParameterID() != ParameterIDs::Global::midiLearn )
+                    ranged->setValueNotifyingHost ( ranged->getDefaultValue() );
+
         for ( auto& [paramID, value] : fp.values )
             setParam ( paramID, value );
+
+        // Factory presets describe their layout with the band count and the
+        // crossover frequencies; turn that into adjacent bands in slots 0..n-1.
+        if ( bandManager != nullptr )
+        {
+            int n = 0;
+            std::array<float, Constants::kMaxCrossovers> freqs {};
+            for ( int i = 0; i < Constants::kMaxCrossovers; ++i )
+            {
+                freqs[(size_t) i] = Constants::kMinFrequency;
+                if ( auto* p = apvts.getRawParameterValue ( ParameterIDs::crossoverParam ( i, ParameterIDs::Crossover::frequency ) ) )
+                    freqs[(size_t) i] = p->load();
+            }
+            for ( auto& [paramID, value] : fp.values )
+                if ( paramID == ParameterIDs::Global::numBands )
+                    n = juce::roundToInt ( value );
+
+            bandManager->setAdjacentBands ( n, freqs.data() );
+        }
 
         return;
     }

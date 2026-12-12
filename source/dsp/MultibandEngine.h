@@ -6,8 +6,9 @@
 #pragma once
 #include "CrossoverFilterBank.h"
 #include "BandCompressorCore.h"
-#include "Oversampler.h"
 #include "MidSideProcessor.h"
+#include "DelayLine.h"
+#include "LinearPhaseCrossover.h"
 #include "../utils/Constants.h"
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <array>
@@ -36,6 +37,7 @@ struct MultibandParameters
     std::array<int, Constants::kMaxRegions> regionSlotMap {};       // -1 = gap
     std::array<float, Constants::kMaxRegionCrossovers> regionCrossoverFreqs {};
     int regionCrossoverSlope = 3; // default 24 dB/oct
+    bool regionSnapshotValid = true; // false: region fields may be torn, keep the previous layout
 };
 
 class MultibandEngine
@@ -47,25 +49,103 @@ public:
     void reset();
 
     void updateParameters(const MultibandParameters& params);
-    void process(juce::AudioBuffer<float>& buffer);
+    /** Process in place. sidechain (optional) is the external sidechain bus
+        with the same number of samples; used by bands with SC External on. */
+    void process(juce::AudioBuffer<float>& buffer, const juce::AudioBuffer<float>* sidechain = nullptr);
 
+    /** Latency actually introduced by process(): the band lookahead (largest
+        lookahead of the active bands) plus, in Linear Phase mode, the FFT
+        crossover's delay. Dynamic/Minimum Phase use the zero-latency IIR
+        crossover. */
     int getLatencySamples() const;
+
+    /** Upper bound of getLatencySamples() at a sample rate (for bypass delay sizing). */
+    static int getMaxLatencySamples(double sampleRate);
+
+    /** Length of the crossfade used when bands are added/removed. */
+    static constexpr double kTopologyFadeSeconds = 0.03;
 
     // Per-band gain reduction for metering
     float getBandGainReduction(int bandIndex) const;
 
 private:
+    static bool isPassThrough(int nRegions, const std::array<int, Constants::kMaxRegions>& map) noexcept
+    {
+        return nRegions <= 0 || (nRegions == 1 && map[0] < 0);
+    }
+
+    void processChunk(float* const* channels, int numChannels, int numSamples,
+                      const float* const* scChannels, int scNumChannels) noexcept;
+
+    /** Build the detector signal for a band (external sidechain and/or the
+        Free-mode filter). Returns nullptr when the band's own audio is used. */
+    const juce::AudioBuffer<float>* prepareDetector(int slot, int region, const juce::AudioBuffer<float>& bandAudio,
+                                                    bool midSide, int numChannels, int numSamples) noexcept;
+
+    int lookaheadSamplesFor(int slot) const noexcept;
+
+    /** Linear-phase mode: split inputCopy into regionBuffers (audio path,
+        lookahead-delayed) and lookaheadRegionBuffers (detectors). */
+    void splitLinearPhase(int numChannels, int numSamples) noexcept;
+
+    /** Splits `in` with `bank`, writes the phase-aligned unprocessed sum to
+        `dryOut` and the processed sum to `wetOut`. When useLastGains is true
+        the band compressors are not run; their last gain curves are applied
+        instead (used for the outgoing path of a topology crossfade). */
+    void renderTopology(CrossoverFilterBank* bank,
+                        std::array<juce::AudioBuffer<float>, Constants::kMaxRegions>& regions,
+                        int nRegions, const std::array<int, Constants::kMaxRegions>& map,
+                        const juce::AudioBuffer<float>& in,
+                        juce::AudioBuffer<float>& dryOut, juce::AudioBuffer<float>& wetOut,
+                        bool useLastGains, int numChannels, int numSamples) noexcept;
+
     CrossoverFilterBank crossoverBank;
+    CrossoverFilterBank fadeBank;
     std::array<BandCompressorCore, Constants::kMaxBands> bandCompressors;
-    Oversampler oversampler;
+    std::array<BandCompressorParameters, Constants::kMaxBands> bandParams {};
+
+    // Sidechain / detector filtering per slot: [slot][channel][0 = HP, 1 = LP]
+    std::array<std::array<std::array<LinkwitzRileyFilter, 2>, 2>, Constants::kMaxBands> detectorFilters;
+    std::array<juce::AudioBuffer<float>, Constants::kMaxBands> detectorBuffers;
+    juce::AudioBuffer<float> sidechainCopy, auditionBuffer;
+    bool hasSidechain = false;
+    bool auditionActive = false;
+
+    // Lookahead: the audio path is delayed by lookaheadSamples while the
+    // detectors see the undelayed signal (split by lookaheadBank), delayed by
+    // (lookaheadSamples - band lookahead).
+    int lookaheadSamples = 0;
+    int maxLookaheadSamples = 0;
+    CrossoverFilterBank lookaheadBank;
+    std::array<juce::AudioBuffer<float>, Constants::kMaxRegions> lookaheadRegionBuffers;
+    std::array<DelayLine, 2> inputDelay;
+    std::array<std::array<DelayLine, 2>, Constants::kMaxBands> detectorDelay;
+    juce::AudioBuffer<float> delayedInput;
+
+    // Linear-phase mode (process_mode == 1)
+    int processMode = 0;
+    LinearPhaseCrossover linearPhaseBank;
+    std::array<juce::AudioBuffer<float>, LinearPhaseCrossover::kNumKeys> linearPhaseKeyBuffers;
+    std::array<std::array<DelayLine, 2>, LinearPhaseCrossover::kNumKeys> keyDelay;
 
     std::array<juce::AudioBuffer<float>, Constants::kMaxRegions> regionBuffers;
-    juce::AudioBuffer<float> dryBuffer;
+    std::array<juce::AudioBuffer<float>, Constants::kMaxRegions> fadeRegionBuffers;
+    juce::AudioBuffer<float> inputCopy, dryBuffer, wetBuffer, fadeDryBuffer, fadeWetBuffer;
 
     int numRegions = 0;
     std::array<int, Constants::kMaxRegions> currentRegionSlotMap {};
-    float globalOutputGain = 1.0f;
-    float mixAmount = 1.0f;
+    std::array<float, Constants::kMaxRegionCrossovers> currentCrossoverFreqs {};
+
+    // Outgoing topology during a crossfade
+    int fadeNumRegions = 0;
+    std::array<int, Constants::kMaxRegions> fadeRegionSlotMap {};
+    int fadeSamplesRemaining = 0;
+    int fadeLengthSamples = 1;
+
+    bool prepared = false;
+    bool processedSinceReset = false;
+    juce::SmoothedValue<float> globalOutputGain { 1.0f };
+    juce::SmoothedValue<float> mixAmount { 1.0f };
 
     double currentSampleRate = 44100.0;
     int currentBlockSize = 512;

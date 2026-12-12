@@ -21,6 +21,8 @@
 #include "metering/LevelMeterData.h"
 #include "presets/PresetManager.h"
 #include "utils/Constants.h"
+#include "dsp/DelayLine.h"
+#include <array>
 
 class AdvancedMBProcessor : public juce::AudioProcessor
 {
@@ -32,6 +34,7 @@ public:
     void releaseResources() override;
     bool isBusesLayoutSupported ( const BusesLayout& layouts ) const override;
     void processBlock ( juce::AudioBuffer<float>&, juce::MidiBuffer& ) override;
+    void processBlockBypassed ( juce::AudioBuffer<float>&, juce::MidiBuffer& ) override;
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
@@ -74,6 +77,7 @@ public:
     void copyToA();
     void copyToB();
     void swapAB();
+    bool isSlotAActive() const { return activeSlotIsA; }
 
 private:
     juce::UndoManager undoManager { 30000, 30 };
@@ -88,11 +92,15 @@ private:
 
     LevelMeterData levelMeterData;
 
+    // Latency-compensated bypass (lookahead delays the processed signal)
+    std::array<DelayLine, 2> bypassDelay;
+
     PresetManager presetManager;
 
     // A/B state storage
     juce::MemoryBlock stateSlotA;
     juce::MemoryBlock stateSlotB;
+    bool activeSlotIsA = true;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR ( AdvancedMBProcessor )
 };

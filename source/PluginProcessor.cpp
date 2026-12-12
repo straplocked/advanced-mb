@@ -24,6 +24,7 @@ AdvancedMBProcessor::AdvancedMBProcessor()
     paramAttachment.init ( apvts );
     bandManager.init ( apvts );
     paramAttachment.setBandManager ( &bandManager );
+    presetManager.setBandManager ( &bandManager );
 }
 
 AdvancedMBProcessor::~AdvancedMBProcessor() = default;
@@ -38,9 +39,14 @@ const juce::String AdvancedMBProcessor::getName() const
 void AdvancedMBProcessor::prepareToPlay ( double sampleRate, int samplesPerBlock )
 {
     multibandEngine.prepare ( sampleRate, samplesPerBlock, getTotalNumOutputChannels() );
+    multibandEngine.updateParameters ( paramAttachment.getCurrentParameters() );
+    setLatencySamples ( multibandEngine.getLatencySamples() );
     fftProcessorPre.prepare ( sampleRate, samplesPerBlock );
     fftProcessorPost.prepare ( sampleRate, samplesPerBlock );
     levelMeterData.prepare ( sampleRate );
+
+    for ( auto& d : bypassDelay )
+        d.prepare ( MultibandEngine::getMaxLatencySamples ( sampleRate ) );
 }
 
 void AdvancedMBProcessor::releaseResources()
@@ -110,8 +116,17 @@ void AdvancedMBProcessor::processBlock ( juce::AudioBuffer<float>& buffer,
     // Push input metering
     levelMeterData.pushInputLevel ( buffer );
 
-    // Run the multiband compression engine
-    multibandEngine.process ( buffer );
+    // Run the multiband compression engine on the main bus, with the external
+    // sidechain bus (if the host enabled it) available to the band detectors.
+    auto mainBuffer = getBusBuffer ( buffer, true, 0 );
+    const juce::AudioBuffer<float>* sidechain = nullptr;
+    juce::AudioBuffer<float> sidechainBuffer;
+    if ( getBusCount ( true ) > 1 && getChannelCountOfBus ( true, 1 ) > 0 )
+    {
+        sidechainBuffer = getBusBuffer ( buffer, true, 1 );
+        sidechain = &sidechainBuffer;
+    }
+    multibandEngine.process ( mainBuffer, sidechain );
 
     // Push per-band gain reduction to meter data using slot mapping
     for ( int pos = 0; pos < params.numBands; ++pos )
@@ -129,6 +144,19 @@ void AdvancedMBProcessor::processBlock ( juce::AudioBuffer<float>& buffer,
 
     // Report latency from the oversampler / linear-phase crossover
     setLatencySamples ( multibandEngine.getLatencySamples() );
+}
+
+void AdvancedMBProcessor::processBlockBypassed ( juce::AudioBuffer<float>& buffer, juce::MidiBuffer& )
+{
+    // Delay the dry signal by the reported latency so toggling bypass keeps
+    // the track time-aligned (JUCE's default bypass would not).
+    auto main = getBusBuffer ( buffer, true, 0 );
+    const int latency = getLatencySamples();
+    for ( int ch = 0; ch < std::min ( main.getNumChannels(), 2 ); ++ch )
+        bypassDelay[(size_t) ch].process ( main.getWritePointer ( ch ), main.getNumSamples(), latency );
+
+    for ( auto i = getTotalNumInputChannels(); i < getTotalNumOutputChannels(); ++i )
+        buffer.clear ( i, 0, buffer.getNumSamples() );
 }
 
 //==============================================================================
@@ -199,18 +227,22 @@ void AdvancedMBProcessor::copyToB()
 
 void AdvancedMBProcessor::swapAB()
 {
-    // Save current state into a temporary block
-    juce::MemoryBlock current;
-    getStateInformation ( current );
+    // The live state always belongs to the active slot. Store it there, switch
+    // slots and load the other one. The first switch seeds the other slot
+    // with a copy of the current settings (Pro-MB behaviour), so A/B starts
+    // out identical and diverges as the user edits.
+    auto& active = activeSlotIsA ? stateSlotA : stateSlotB;
+    auto& other  = activeSlotIsA ? stateSlotB : stateSlotA;
 
-    // If A has data, load A as the current state, then store the old current into A
-    // and the old A into B (effectively swapping the active state with the stored one)
-    // Simpler approach: swap A and B, then load whichever was previously the other slot.
-    std::swap ( stateSlotA, stateSlotB );
+    active.reset();
+    getStateInformation ( active );
 
-    // Load slot A as the active state (convention: A is the "active" comparison slot)
-    if ( stateSlotA.getSize() > 0 )
-        setStateInformation ( stateSlotA.getData(), static_cast<int> ( stateSlotA.getSize() ) );
+    if ( other.getSize() == 0 )
+        other = active;
+    else
+        setStateInformation ( other.getData(), static_cast<int> ( other.getSize() ) );
+
+    activeSlotIsA = ! activeSlotIsA;
 }
 
 //==============================================================================

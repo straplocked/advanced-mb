@@ -138,6 +138,11 @@ cmake --build build
 ctest --test-dir build
 ```
 
+The tests are JUCE `UnitTest`s in `tests/` linked against the plugin's shared
+code. Run `./build/tests/AdvancedMBTests` directly for detailed output (it
+prints the measured crossover-sum deviation, among others). The CLAP wrapper
+needs nested submodules: use `git submodule update --init --recursive`.
+
 ## Plugin Formats
 
 | Format     | macOS | Windows | Linux | Notes                           |

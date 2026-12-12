@@ -16,6 +16,11 @@ void BandCompressorCore::prepare(double sampleRate, int maxBlockSize)
     envelopeL.prepare(sampleRate);
     envelopeR.prepare(sampleRate);
 
+    for (auto& g : gainBuffers)
+        g.assign((size_t) std::max(maxBlockSize, 1), 1.0f);
+
+    outputGainLinear.reset(sampleRate, 0.02);
+
     reset();
 }
 
@@ -26,6 +31,15 @@ void BandCompressorCore::reset()
     envelopeL.reset();
     envelopeR.reset();
     currentGainReductionDB = 0.0f;
+    outputGainLinear.setCurrentAndTargetValue(outputGainLinear.getTargetValue());
+    lastNumSamples = 0;
+}
+
+const float* BandCompressorCore::getLastGains(int channel) const noexcept
+{
+    if (lastNumSamples <= 0)
+        return nullptr;
+    return gainBuffers[(size_t) std::clamp(channel, 0, 1)].data();
 }
 
 void BandCompressorCore::updateParameters(const BandCompressorParameters& params)
@@ -39,7 +53,7 @@ void BandCompressorCore::updateParameters(const BandCompressorParameters& params
     float totalOutputDB = params.outputGain;
     if (params.autoGain && !params.expandMode)
         totalOutputDB += gainComputer.computeAutoMakeupGain();
-    outputGainLinear = MathUtils::dbToLinear(totalOutputDB);
+    outputGainLinear.setTargetValue(MathUtils::dbToLinear(totalOutputDB));
 
     envelopeL.setAttackMs(params.attackMs);
     envelopeL.setReleaseMs(params.releaseMs);
@@ -50,15 +64,22 @@ void BandCompressorCore::updateParameters(const BandCompressorParameters& params
     envelopeR.setBandFrequency(params.bandFrequency);
 }
 
-float BandCompressorCore::process(juce::AudioBuffer<float>& buffer)
+float BandCompressorCore::process(juce::AudioBuffer<float>& buffer, const juce::AudioBuffer<float>* detector)
 {
+    lastNumSamples = 0;
+
     if (!enabled)
     {
         currentGainReductionDB = 0.0f;
         return 0.0f;
     }
 
-    const int numSamples = buffer.getNumSamples();
+    const int numSamples = std::min(buffer.getNumSamples(), (int) gainBuffers[0].size());
+    if (numSamples <= 0 || buffer.getNumChannels() <= 0)
+        return 0.0f;
+
+    float* gainsL = gainBuffers[0].data();
+    float* gainsR = gainBuffers[1].data();
     const int numChannels = buffer.getNumChannels();
     const bool isStereo = numChannels >= 2;
 
@@ -67,11 +88,19 @@ float BandCompressorCore::process(juce::AudioBuffer<float>& buffer)
     float* leftData = buffer.getWritePointer(0);
     float* rightData = isStereo ? buffer.getWritePointer(1) : nullptr;
 
+    const float* detL = leftData;
+    const float* detR = rightData;
+    if (detector != nullptr && detector->getNumChannels() > 0 && detector->getNumSamples() >= numSamples)
+    {
+        detL = detector->getReadPointer(0);
+        detR = isStereo ? detector->getReadPointer(std::min(1, detector->getNumChannels() - 1)) : nullptr;
+    }
+
     for (int i = 0; i < numSamples; ++i)
     {
         // 1. Detect level (L and R separately) -- returns dB already
-        float levelDBL = levelDetectorL.processSample(leftData[i]);
-        float levelDBR = isStereo ? levelDetectorR.processSample(rightData[i]) : levelDBL;
+        float levelDBL = levelDetectorL.processSample(detL[i]);
+        float levelDBR = isStereo ? levelDetectorR.processSample(detR[i]) : levelDBL;
 
         // 2. Apply stereo linking (blend L/R levels based on stereoLink %)
         float linkFactor = stereoLink * 0.01f; // 0.0 to 1.0
@@ -110,14 +139,16 @@ float BandCompressorCore::process(juce::AudioBuffer<float>& buffer)
         float gainL = MathUtils::dbToLinear(smoothedGRL);
         float gainR = MathUtils::dbToLinear(smoothedGRR);
 
+        // 6. Combine with (smoothed) band output gain and apply
+        const float out = outputGainLinear.getNextValue();
+        gainL *= out;
+        gainR = isStereo ? gainR * out : gainL;
+        gainsL[i] = gainL;
+        gainsR[i] = gainR;
+
         leftData[i] *= gainL;
         if (isStereo)
             rightData[i] *= gainR;
-
-        // 6. Apply output gain
-        leftData[i] *= outputGainLinear;
-        if (isStereo)
-            rightData[i] *= outputGainLinear;
 
         // 7. Track gain reduction for metering (use the more aggressive of the two)
         float sampleGR = isStereo ? std::min(smoothedGRL, smoothedGRR) : smoothedGRL;
@@ -125,6 +156,7 @@ float BandCompressorCore::process(juce::AudioBuffer<float>& buffer)
             peakGR = sampleGR;
     }
 
+    lastNumSamples = numSamples;
     currentGainReductionDB = peakGR;
-    return currentGainReductionDB;
+    return peakGR;
 }

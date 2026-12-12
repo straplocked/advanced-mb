@@ -4,195 +4,286 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "LinearPhaseCrossover.h"
-#include <cmath>
 #include <algorithm>
-#include <numeric>
+#include <cmath>
 
-namespace
+int LinearPhaseCrossover::kernelSizeFor (double sr)
 {
-    constexpr double kPi = 3.14159265358979323846;
-
-    // Generate a windowed-sinc low-pass FIR kernel
-    // fc = normalised cutoff frequency (0 to 0.5, where 0.5 = Nyquist)
-    void makeLowPassKernel(float* kernel, int size, double fc)
-    {
-        int M = size - 1;
-        double halfM = M * 0.5;
-
-        for (int i = 0; i < size; ++i)
-        {
-            double n = i - halfM;
-
-            // Sinc function
-            float sinc;
-            if (std::abs(n) < 1.0e-10)
-                sinc = 1.0f;
-            else
-                sinc = static_cast<float>(std::sin(2.0 * kPi * fc * n) / (kPi * n));
-
-            // Apply Hann window
-            float window = 0.5f * (1.0f - static_cast<float>(std::cos(2.0 * kPi * i / M)));
-            kernel[i] = sinc * window;
-        }
-
-        // Normalise the kernel so DC gain = 1.0
-        float sum = 0.0f;
-        for (int i = 0; i < size; ++i)
-            sum += kernel[i];
-
-        if (std::abs(sum) > 1.0e-10f)
-        {
-            float invSum = 1.0f / sum;
-            for (int i = 0; i < size; ++i)
-                kernel[i] *= invSum;
-        }
-    }
+    // ~85 ms of kernel: 4096 at 44.1/48 kHz, 8192 at 88.2/96, 16384 at 176.4/192.
+    int k = 4096;
+    while (k < 16384 && sr > 48000.0 * (double) (k / 4096) * 1.01)
+        k *= 2;
+    return k;
 }
 
-void LinearPhaseCrossover::prepare(double newSampleRate, int maxBlockSize, int numChannels)
+int LinearPhaseCrossover::latencyForSampleRate (double sr)
 {
-    sampleRate = newSampleRate;
-    channels = std::min(numChannels, 2);
+    const int k = kernelSizeFor (sr);
+    return k / 4 + k / 2;
+}
 
-    crossoverFreqs.fill(1000.0f);
+void LinearPhaseCrossover::prepare (double newSampleRate, int numChannels)
+{
+    sampleRate = newSampleRate > 0.0 ? newSampleRate : 44100.0;
+    channels = std::clamp (numChannels, 1, 2);
+    kernelSize = kernelSizeFor (sampleRate);
+    hopSize = kernelSize / 4;
+    fftSize = kernelSize * 2;
+    fftOrder = 0;
+    while ((1 << fftOrder) < fftSize)
+        ++fftOrder;
 
-    rebuildKernels();
+    fft = std::make_unique<juce::dsp::FFT> (fftOrder);
+
+    const auto n2 = (size_t) fftSize * 2;
+    for (auto& v : spectra)    v.assign (n2, 0.0f);
+    for (auto& v : oldSpectra) v.assign (n2, 0.0f);
+    for (auto& v : history)    v.assign ((size_t) fftSize, 0.0f);
+    for (auto& v : inFifo)     v.assign ((size_t) hopSize, 0.0f);
+    for (auto& k : outFifo)
+        for (auto& v : k)
+            v.assign ((size_t) hopSize, 0.0f);
+    work.assign (n2, 0.0f);
+    inSpectrum.assign (n2, 0.0f);
+    for (auto& m : keyMagnitude)
+        m.assign ((size_t) fftSize / 2 + 1, 0.0f);
+    cumHP.assign ((size_t) fftSize / 2 + 1, 1.0);
+    newOut.assign ((size_t) hopSize, 0.0f);
+    oldOut.assign ((size_t) hopSize, 0.0f);
+
+    // Symmetric window over K + 1 taps (Blackman), centre value exactly 1.
+    window.assign ((size_t) kernelSize + 1, 0.0f);
+    for (int i = 0; i <= kernelSize; ++i)
+    {
+        const double x = 2.0 * juce::MathConstants<double>::pi * (double) i / (double) kernelSize;
+        window[(size_t) i] = (float) (0.42 - 0.5 * std::cos (x) + 0.08 * std::cos (2.0 * x));
+    }
+    window[(size_t) kernelSize / 2] = 1.0f;
+
+    // Calibrate the inverse transform's scaling: a flat spectrum must give
+    // a unit impulse.
+    std::fill (work.begin(), work.end(), 0.0f);
+    for (int k = 0; k < fftSize; ++k)
+        work[(size_t) k * 2] = 1.0f;
+    fft->performRealOnlyInverseTransform (work.data());
+    inverseScale = std::abs (work[0]) > 1.0e-9f ? 1.0f / work[0] : 1.0f;
+
+    layoutDirty = true;
+    reset();
 }
 
 void LinearPhaseCrossover::reset()
 {
-    for (auto& bandFilters : firFilters)
-        for (auto& filter : bandFilters)
-            filter.reset();
+    for (auto& v : history) std::fill (v.begin(), v.end(), 0.0f);
+    for (auto& v : inFifo)  std::fill (v.begin(), v.end(), 0.0f);
+    for (auto& k : outFifo)
+        for (auto& v : k)
+            std::fill (v.begin(), v.end(), 0.0f);
+    fifoPos = 0;
+    hasKernels = false;
+    crossfadePending = false;
+    layoutDirty = true;
 }
 
-void LinearPhaseCrossover::setNumBands(int n)
+void LinearPhaseCrossover::configure (int newNumRegions, const std::array<int, Constants::kMaxRegions>& newMap,
+                                      const float* newFreqs, int slopeIndex) noexcept
 {
-    int newBands = std::clamp(n, 1, Constants::kMaxRegions);
-    if (newBands != numBands)
-    {
-        numBands = newBands;
-        rebuildKernels();
-    }
-}
+    newNumRegions = std::clamp (newNumRegions, 0, Constants::kMaxRegions);
+    bool changed = newNumRegions != numRegions || slopeIndex != slope;
+    for (int r = 0; r < newNumRegions && ! changed; ++r)
+        changed = newMap[(size_t) r] != slotMap[(size_t) r];
+    for (int i = 0; i + 1 < newNumRegions && ! changed; ++i)
+        changed = std::abs (newFreqs[i] - freqs[(size_t) i]) > 1.0e-4f * std::max (1.0f, freqs[(size_t) i]);
 
-void LinearPhaseCrossover::setCrossoverFrequency(int index, float hz)
-{
-    if (index < 0 || index >= Constants::kMaxRegionCrossovers)
+    if (! changed)
         return;
 
-    hz = std::clamp(hz, Constants::kMinFrequency, Constants::kMaxFrequency);
-
-    if (crossoverFreqs[index] != hz)
-    {
-        crossoverFreqs[index] = hz;
-        rebuildKernels();
-    }
+    numRegions = newNumRegions;
+    slotMap = newMap;
+    for (int i = 0; i < Constants::kMaxRegionCrossovers; ++i)
+        freqs[(size_t) i] = newFreqs[i];
+    slope = std::clamp (slopeIndex, 0, 5);
+    layoutDirty = true;
 }
 
-void LinearPhaseCrossover::rebuildKernels()
+void LinearPhaseCrossover::rebuildKernels() noexcept
 {
-    // Clear all kernels
-    for (auto& k : kernels)
-        k.clear();
-
-    if (numBands <= 1)
+    // Keep the previous kernels for a one-hop crossfade.
+    if (hasKernels)
     {
-        // Single band: identity kernel (delta function at center)
-        kernels[0].resize(static_cast<size_t>(kernelSize), 0.0f);
-        kernels[0][static_cast<size_t>(kernelSize / 2)] = 1.0f;
-
-        // Set up FIR filters for band 0
-        for (int ch = 0; ch < channels; ++ch)
-            firFilters[0][ch].coefficients = new juce::dsp::FIR::Coefficients<float>(kernels[0].data(), static_cast<size_t>(kernelSize));
-
-        return;
+        std::swap (spectra, oldSpectra);
+        oldKeyActive = keyActive;
+        crossfadePending = true;
     }
 
-    int numCrossovers = numBands - 1;
+    keyActive.fill (false);
 
-    // Build LP kernels for each crossover frequency
-    std::vector<std::vector<float>> lpKernels(static_cast<size_t>(numCrossovers));
-    for (int i = 0; i < numCrossovers; ++i)
+    const int nBins = fftSize / 2 + 1;
+    static constexpr double exponents[] = { 1.0, 2.0, 3.0, 4.0, 6.0, 8.0 };
+    const double e = exponents[std::clamp (slope, 0, 5)];
+    const int regions = std::max (numRegions, 1);
+
+    // Chain the LR-shaped magnitudes like the IIR cascade:
+    // region r = HP_0 * ... * HP_(r-1) * LP_r, with HP = 1 - LP, so the
+    // regions sum to exactly 1 at every bin.
+    for (auto& m : keyMagnitude)
+        std::fill (m.begin(), m.end(), 0.0f);
+    std::fill (cumHP.begin(), cumHP.end(), 1.0);
+
+    for (int r = 0; r < regions; ++r)
     {
-        lpKernels[i].resize(static_cast<size_t>(kernelSize));
-        double fc = static_cast<double>(crossoverFreqs[i]) / sampleRate; // normalised frequency
-        makeLowPassKernel(lpKernels[i].data(), kernelSize, fc);
-    }
+        const int slot = numRegions > 0 ? slotMap[(size_t) r] : -1;
+        const int key = (slot >= 0 && slot < Constants::kMaxBands) ? slot : kGapKey;
+        keyActive[(size_t) key] = true;
+        auto& km = keyMagnitude[(size_t) key];
 
-    // Build band kernels:
-    //   Band 0 (lowest):  LP[0]
-    //   Band i (middle):  LP[i] - LP[i-1]  (bandpass = difference of two low-pass)
-    //   Band N-1 (highest): delta - LP[N-2]  (high-pass complement)
-
-    // Band 0: low-pass of first crossover
-    kernels[0] = lpKernels[0];
-
-    // Middle bands: difference of adjacent low-pass kernels
-    for (int b = 1; b < numCrossovers; ++b)
-    {
-        kernels[b].resize(static_cast<size_t>(kernelSize));
-        for (int i = 0; i < kernelSize; ++i)
-            kernels[b][i] = lpKernels[b][i] - lpKernels[b - 1][i];
-    }
-
-    // Highest band: complement of last low-pass (HP = delta - LP)
-    {
-        int lastBand = numBands - 1;
-        kernels[lastBand].resize(static_cast<size_t>(kernelSize), 0.0f);
-        int center = kernelSize / 2;
-        for (int i = 0; i < kernelSize; ++i)
+        if (r < regions - 1)
         {
-            float delta = (i == center) ? 1.0f : 0.0f;
-            kernels[lastBand][i] = delta - lpKernels[numCrossovers - 1][i];
+            const double fc = std::max (1.0, (double) freqs[(size_t) r]);
+            for (int bin = 0; bin < nBins; ++bin)
+            {
+                const double f = (double) bin * sampleRate / (double) fftSize;
+                const double lp = 1.0 / (1.0 + std::pow (f / fc, e));
+                km[(size_t) bin] += (float) (cumHP[(size_t) bin] * lp);
+                cumHP[(size_t) bin] *= 1.0 - lp;
+            }
+        }
+        else
+        {
+            for (int bin = 0; bin < nBins; ++bin)
+                km[(size_t) bin] += (float) cumHP[(size_t) bin];
         }
     }
 
-    // Load kernels into FIR filter objects
-    for (int b = 0; b < numBands; ++b)
+    for (int key = 0; key < kNumKeys; ++key)
     {
-        if (kernels[b].empty())
+        const auto& km = keyMagnitude[(size_t) key];
+        const bool any = keyActive[(size_t) key];
+        auto& S = spectra[(size_t) key];
+        if (! any)
+        {
+            std::fill (S.begin(), S.end(), 0.0f);
             continue;
-
-        for (int ch = 0; ch < channels; ++ch)
-        {
-            firFilters[b][ch].coefficients =
-                new juce::dsp::FIR::Coefficients<float>(kernels[b].data(),
-                                                        static_cast<size_t>(kernelSize));
         }
+
+        // Zero-phase impulse response
+        std::fill (work.begin(), work.end(), 0.0f);
+        for (int b = 0; b < fftSize; ++b)
+        {
+            const int mb = b <= fftSize / 2 ? b : fftSize - b;
+            work[(size_t) b * 2] = km[(size_t) mb];
+        }
+        fft->performRealOnlyInverseTransform (work.data());
+
+        // Window to K + 1 taps centred at K/2, then back to the spectrum.
+        std::fill (S.begin(), S.end(), 0.0f);
+        const int half = kernelSize / 2;
+        for (int n = -half; n <= half; ++n)
+        {
+            const float h = work[(size_t) ((n + fftSize) % fftSize)] * inverseScale;
+            S[(size_t) (n + half)] = h * window[(size_t) (n + half)];
+        }
+        fft->performRealOnlyForwardTransform (S.data());
     }
+
+    hasKernels = true;
+    layoutDirty = false;
 }
 
-void LinearPhaseCrossover::process(const juce::AudioBuffer<float>& input,
-                                   std::array<juce::AudioBuffer<float>, Constants::kMaxRegions>& bandOutputs)
+void LinearPhaseCrossover::computeHop() noexcept
 {
+    if (layoutDirty || ! hasKernels)
+        rebuildKernels();
+
+    const int H = hopSize;
+    const int N = fftSize;
+
+    for (int ch = 0; ch < channels; ++ch)
+    {
+        auto& hist = history[(size_t) ch];
+        std::copy (hist.begin() + H, hist.end(), hist.begin());
+        std::copy (inFifo[(size_t) ch].begin(), inFifo[(size_t) ch].end(), hist.end() - H);
+
+        std::fill (inSpectrum.begin(), inSpectrum.end(), 0.0f);
+        std::copy (hist.begin(), hist.end(), inSpectrum.begin());
+        fft->performRealOnlyForwardTransform (inSpectrum.data());
+
+        for (auto& k : outFifo)
+            std::fill (k[(size_t) ch].begin(), k[(size_t) ch].end(), 0.0f);
+
+        auto filter = [&] (const std::vector<float>& S, std::vector<float>& out)
+        {
+            for (int b = 0; b <= N / 2; ++b)
+            {
+                const float xr = inSpectrum[(size_t) b * 2], xi = inSpectrum[(size_t) b * 2 + 1];
+                const float sr = S[(size_t) b * 2], si = S[(size_t) b * 2 + 1];
+                work[(size_t) b * 2] = xr * sr - xi * si;
+                work[(size_t) b * 2 + 1] = xr * si + xi * sr;
+            }
+            for (int b = N / 2 + 1; b < N; ++b) // Hermitian mirror
+            {
+                work[(size_t) b * 2] = work[(size_t) (N - b) * 2];
+                work[(size_t) b * 2 + 1] = -work[(size_t) (N - b) * 2 + 1];
+            }
+            fft->performRealOnlyInverseTransform (work.data());
+            for (int i = 0; i < H; ++i)
+                out[(size_t) i] = work[(size_t) (N - H + i)] * inverseScale;
+        };
+
+        for (int key = 0; key < kNumKeys; ++key)
+        {
+            const bool nowActive = keyActive[(size_t) key];
+            const bool wasActive = crossfadePending && oldKeyActive[(size_t) key];
+            if (! nowActive && ! wasActive)
+                continue;
+
+            if (nowActive)
+                filter (spectra[(size_t) key], newOut);
+            if (wasActive)
+                filter (oldSpectra[(size_t) key], oldOut);
+
+            auto& dst = outFifo[(size_t) (nowActive ? key : kGapKey)][(size_t) ch];
+            const float step = 1.0f / (float) H;
+            for (int i = 0; i < H; ++i)
+            {
+                if (! crossfadePending)
+                    dst[(size_t) i] += newOut[(size_t) i];
+                else
+                {
+                    const float t = (float) (i + 1) * step;
+                    const float nv = nowActive ? newOut[(size_t) i] : 0.0f;
+                    const float ov = wasActive ? oldOut[(size_t) i] : 0.0f;
+                    dst[(size_t) i] += t * nv + (1.0f - t) * ov;
+                }
+            }
+        }
+    }
+
+    crossfadePending = false;
+}
+
+void LinearPhaseCrossover::process (const juce::AudioBuffer<float>& input,
+                                    std::array<juce::AudioBuffer<float>, kNumKeys>& keyOutputs) noexcept
+{
+    if (fft == nullptr)
+        return;
+
     const int numSamples = input.getNumSamples();
-    const int numChannels = std::min(input.getNumChannels(), channels);
+    const int numChannels = std::min (input.getNumChannels(), channels);
 
-    // Ensure output buffers are properly sized
-    for (int b = 0; b < Constants::kMaxRegions; ++b)
+    for (int i = 0; i < numSamples; ++i)
     {
-        if (bandOutputs[b].getNumChannels() < numChannels ||
-            bandOutputs[b].getNumSamples() < numSamples)
-        {
-            bandOutputs[b].setSize(numChannels, numSamples, false, false, true);
-        }
-        bandOutputs[b].clear();
-    }
-
-    // Convolve each band's kernel with the input for each channel
-    for (int b = 0; b < numBands; ++b)
-    {
-        if (kernels[b].empty())
-            continue;
-
         for (int ch = 0; ch < numChannels; ++ch)
         {
-            const float* inputData = input.getReadPointer(ch);
-            float* outputData = bandOutputs[b].getWritePointer(ch);
+            inFifo[(size_t) ch][(size_t) fifoPos] = input.getSample (ch, i);
+            for (int key = 0; key < kNumKeys; ++key)
+                keyOutputs[(size_t) key].setSample (ch, i, outFifo[(size_t) key][(size_t) ch][(size_t) fifoPos]);
+        }
 
-            for (int i = 0; i < numSamples; ++i)
-                outputData[i] = firFilters[b][ch].processSample(inputData[i]);
+        if (++fifoPos == hopSize)
+        {
+            fifoPos = 0;
+            computeHop();
         }
     }
 }

@@ -58,6 +58,15 @@ public:
     int getNumRegions() const;
 
     // --- Atomic region data for audio thread ---
+
+    /** Consistent snapshot of the region layout for the audio thread
+        (seqlock: retries if the message thread is mid-update, wait-free for
+        the writer). Returns false if no consistent copy could be taken, in
+        which case the caller should keep its previous layout. */
+    bool readRegionSnapshot (int& numRegions,
+                             std::array<int, Constants::kMaxRegions>& slotMap,
+                             std::array<float, Constants::kMaxRegionCrossovers>& freqs) const noexcept;
+
     int getNumRegionsAtomic() const;
     int getRegionSlotForPosition (int regionPos) const;
     float getRegionCrossoverFreq (int index) const;
@@ -67,6 +76,11 @@ public:
 
     /** Deserialize from a "BandSlotMapping" child of @p state. */
     void readFromState (const juce::ValueTree& state);
+
+    /** Replace the layout with @p n adjacent bands (slots 0..n-1, low to high)
+        split at the given n-1 crossover frequencies. Slot parameters are left
+        untouched (used by factory presets that set them explicitly). */
+    void setAdjacentBands (int n, const float* crossoverFreqs);
 
     /** Update a band's left or right edge. Called during crossover handle drag.
         @param bandPosition  the frequency-ordered band index
@@ -93,6 +107,7 @@ private:
 
     // Atomic data for audio thread — regions
     std::atomic<int> numRegionsAtomic { 0 };
+    std::atomic<unsigned int> regionVersion { 0 };
     std::array<std::atomic<int>, Constants::kMaxRegions> regionSlotOrder;
     std::array<std::atomic<float>, Constants::kMaxRegionCrossovers> regionCrossoverFreqs;
 };

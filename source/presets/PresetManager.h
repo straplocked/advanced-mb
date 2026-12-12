@@ -12,6 +12,10 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "../dsp/BandManager.h"
+#include "../parameters/ParameterIDs.h"
+#include "../utils/Constants.h"
+#include <array>
 #include <vector>
 
 /**
@@ -34,6 +38,9 @@ public:
     };
 
     explicit PresetManager ( juce::AudioProcessorValueTreeState& apvts );
+
+    /** Bands live outside the APVTS; presets must save/restore them too. */
+    void setBandManager ( BandManager* bm ) { bandManager = bm; }
 
     //==============================================================================
     // String-based navigation (legacy API)
@@ -84,8 +91,13 @@ public:
 
     juce::File getUserPresetsDirectory() const;
 
+    // Exposed for tests / host-independent preset files.
+    void saveStateToFile ( const juce::File& file );
+    bool loadStateFromFile ( const juce::File& file );
+
 private:
     juce::AudioProcessorValueTreeState& apvts;
+    BandManager* bandManager = nullptr;
 
     std::vector<Preset> presets;
     juce::String currentPresetName { "Init" };
@@ -93,8 +105,6 @@ private:
     juce::ListenerList<Listener> listeners;
 
     void rebuildPresetList();
-    void saveStateToFile ( const juce::File& file );
-    bool loadStateFromFile ( const juce::File& file );
     void applyFactoryPresetValues ( const juce::String& name );
     void notifyListeners();
 

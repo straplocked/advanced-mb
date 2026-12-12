@@ -28,6 +28,17 @@ Advanced MB is part of a family of sibling plugins: **advanced-eq**, **advanced-
 - Keyboard shortcuts for common operations
 - Resizable UI
 
+## Screenshots
+
+Captured headless from the real editor and processor (a synthetic drum loop over pink noise feeds the analyzer and meters). Regenerate with `tools/capture_screenshots.sh` after building the `AdvancedMBDocShotHost` target with `-DADVANCED_MB_BUILD_TESTS=ON`.
+
+| | |
+|---|---|
+| ![Four bands](docs/images/overnight-mb-bands.png) | ![Adding bands and moving a crossover](docs/images/overnight-mb-add-band.gif) |
+| Four compressing bands with the Pre+Post analyzer; each band's shaded curve shows its range. | Clicking empty space adds a band; dragging a dashed band edge moves its crossover. |
+| ![Band threshold and range](docs/images/overnight-mb-band-range.png) | |
+| Band 1 selected: threshold -34 dB, range -9 dB, ratio 4:1. | |
+
 ## Plugin Formats
 
 | Format     | macOS | Windows | Linux |

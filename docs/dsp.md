@@ -33,30 +33,61 @@ The mix coefficients `m0`, `m1`, `m2` select the filter type (lowpass, highpass,
 
 ### Crossover Slopes
 
-Each crossover point supports six slope options, implemented by cascading different combinations of first-order and second-order SVF sections:
+`LinkwitzRileyFilter` builds each slope from a Butterworth prototype of order N
+and runs it once (6 and 18 dB/oct) or twice (Linkwitz-Riley, BW_N squared). The
+high-pass polarity is folded in so that **lp + hp is always an exact allpass**:
 
-| Slope Index | Slope      | Filter Configuration                                    | Designation |
-|-------------|------------|--------------------------------------------------------|-------------|
-| 0           | 6 dB/oct   | 1 first-order LP + 1 first-order HP                    | LR1         |
-| 1           | 12 dB/oct  | 1 second-order (Q=0.5) LP + HP                         | LR2         |
-| 2           | 18 dB/oct  | 1 first-order + 1 second-order (Q=0.7071) LP + HP     | LR3         |
-| 3           | 24 dB/oct  | 2 cascaded second-order Butterworth (Q=0.7071) LP + HP | LR4         |
-| 4           | 36 dB/oct  | 3 cascaded second-order Butterworth LP + HP            | LR6         |
-| 5           | 48 dB/oct  | 4 cascaded second-order Butterworth LP + HP            | LR8         |
+| Slope Index | Slope      | Prototype sections (per pass)      | Passes | HP polarity | lp + hp equals          |
+|-------------|------------|------------------------------------|--------|-------------|--------------------------|
+| 0           | 6 dB/oct   | 1st order                          | 1      | +           | input (no phase shift)   |
+| 1           | 12 dB/oct  | 1st order (LR2 = BW1^2)            | 2      | inverted    | 1st-order allpass        |
+| 2           | 18 dB/oct  | 1st order + 2nd order Q=1.0 (BW3)  | 1      | +           | 2nd-order allpass (Q=1)  |
+| 3           | 24 dB/oct  | 2nd order Q=0.7071 (LR4)           | 2      | +           | 2nd-order allpass        |
+| 4           | 36 dB/oct  | 1st + 2nd order Q=1.0 (LR6)        | 2      | inverted    | 1st x 2nd-order allpass  |
+| 5           | 48 dB/oct  | 2nd order Q=0.5412 and Q=1.3066 (LR8) | 2   | +           | two 2nd-order allpasses  |
 
-For **LR2** (12 dB/oct), a single second-order section with Q=0.5 produces the characteristic Butterworth-squared Linkwitz-Riley response.
+LR bands are -6 dB at the crossover frequency; the 6 and 18 dB/oct Butterworth
+pairs are -3 dB. Because the TPT/bilinear mapping is applied identically to both
+branches the identities hold exactly in the digital domain.
 
-For **LR3** (18 dB/oct, odd order), the cascade uses one first-order section followed by one second-order Butterworth section (Q = 1/sqrt(2) = 0.7071).
-
-For **LR4** and higher even orders, the cascade uses multiple second-order Butterworth sections (Q=0.7071 each), producing the standard Linkwitz-Riley all-pass-at-crossover behaviour.
+Frequency changes only recompute coefficients (no allocation, no state reset),
+so crossover handles can be dragged or modulated without clicks.
 
 ### Band Splitting
 
-The `CrossoverFilterBank` class splits an input signal into up to 6 bands using up to 5 `LinkwitzRileyFilter` instances (one per crossover point). Each `LinkwitzRileyFilter` produces both a lowpass and a highpass output simultaneously. The bank processes crossovers in sequence, feeding the highpass remainder into the next crossover stage.
+`CrossoverFilterBank` splits the input into up to 13 regions (6 user bands plus
+the gaps between them) with a cascade: crossover k splits the remainder into
+band k (LP) and the new remainder (HP). On its own that cascade does not sum
+flat once there are three or more regions, because band k is missing the phase
+shift of every crossover above it. Each band b is therefore passed through the
+allpass of crossovers b+1 .. N-2 (`LinkwitzRileyFilter::processAllpass`), so
+
+```
+sum(bands) = AP_0 * AP_1 * ... * AP_(N-2) * input
+```
+
+i.e. with no processing the plugin is magnitude-flat (tested to < 0.01 dB for
+every slope and 2..13 regions, see `tests/CrossoverTests.cpp`).
+
+When bands are added or removed, `configure()` keeps the state of crossovers
+whose frequency did not change and primes new filters to the running signal,
+and `MultibandEngine` crossfades from the old topology to the new one over
+30 ms (the outgoing path reuses the per-band gain curves), so editing the band
+layout during playback does not click.
+
+The dry signal used by the Mix control is the unprocessed sum of the bands
+(the same allpass as the wet path), so Mix < 100% never comb-filters.
 
 ## Gain Computer
 
-The `GainComputer` class implements the static transfer function that maps input level (dB) to gain change (dB). It supports two modes: **compression** and **expansion**.
+The `GainComputer` class implements the static transfer function that maps input level (dB) to gain change (dB). It supports two modes: **compression** and **expansion**. The sign of **Range** selects the direction and its magnitude caps the gain change:
+
+| Mode     | Range >= 0                                   | Range < 0                                     |
+|----------|----------------------------------------------|-----------------------------------------------|
+| Compress | downward compression above threshold         | upward compression (boost) below threshold    |
+| Expand   | downward expansion below threshold           | upward expansion (boost) above threshold      |
+
+Auto gain only applies to downward compression.
 
 ### Downward Compression (Soft-Knee)
 
@@ -190,6 +221,27 @@ The `BandCompressorCore` supports three stereo linking behaviours controlled by 
 | 100%        | **Fully linked.** The maximum of L and R levels is used for both channels. Gain reduction is identical on both channels, preserving the stereo image. |
 | 1-99%       | **Blended.** Each channel's detected level is interpolated towards the max: `linked = independent + linkFactor * (max - independent)`. Partial linking allows some independent dynamics while mostly preserving stereo width. |
 
+## Implementation Status (not yet wired into the engine)
+
+The following parameters exist (so sessions and presets keep them) but are not
+yet processed by `MultibandEngine`:
+
+- `oversample` (the `Oversampler` class exists but is not in the signal path,
+  and the engine reports zero latency accordingly)
+- `process_mode`: Dynamic Phase and Minimum Phase are currently the same
+  zero-latency IIR crossover; only Linear Phase differs (see below).
+
+Lookahead: the audio path is delayed by the largest lookahead of the active
+bands (reported to the host as latency); each band's detector sees the
+undelayed signal delayed by (global - band lookahead). Changing the largest
+lookahead changes the plugin latency.
+
+Stereo mode, sidechain (Band/Free, external) and audition below are
+implemented in `MultibandEngine` (`prepareDetector`, `renderTopology`).
+In Mid/Side mode M and S are always detected independently (stereo link is
+ignored). Audition replaces the output with what the auditioned band's
+detector hears.
+
 ## Stereo Modes
 
 Each band can operate in one of two stereo modes:
@@ -204,7 +256,7 @@ Each band supports two sidechain modes:
 - **Band mode:** The sidechain signal is the band's own audio (after crossover splitting). The compressor reacts to the content of the band itself.
 - **Free mode:** A configurable bandpass filter (defined by `sc_freq_lo` and `sc_freq_hi`) is applied to the sidechain signal before detection. This allows the compressor to react to a specific frequency range within the band.
 
-When `sc_external` is enabled, the detector uses audio from the plugin's sidechain input bus instead of the band's own signal.
+When `sc_external` is enabled, the detector uses audio from the plugin's sidechain input bus instead of the band's own signal. In Band mode that sidechain signal is filtered to the band's edges (LR4); in Free mode to `sc_freq_lo`..`sc_freq_hi`. If the host has not connected the sidechain bus, the band's own signal is used.
 
 ## Oversampling
 
@@ -222,6 +274,5 @@ Oversampling is applied before the crossover bank and removed after summing, so 
 
 The plugin offers three crossover phase modes selected by the `process_mode` parameter:
 
-- **Dynamic Phase:** Standard Linkwitz-Riley IIR crossovers. Zero latency (from the crossover), natural phase response. Default mode.
-- **Linear Phase:** FFT-based crossover via `LinearPhaseCrossover`. All bands are perfectly phase-aligned, but introduces latency proportional to the FFT size.
-- **Minimum Phase:** IIR crossovers with minimum-phase characteristics. Low latency with a different phase profile than the dynamic mode.
+- **Dynamic Phase / Minimum Phase:** the phase-compensated IIR crossover described above. Zero latency; the summed bands are an allpass of the input (magnitude-flat). The two modes are currently identical.
+- **Linear Phase:** `LinearPhaseCrossover`, an FFT overlap-save crossover. Each region gets a zero-phase magnitude response built from LR-shaped magnitudes (`|LP| = 1/(1+(f/fc)^p)`, `|HP| = 1-|LP|`, p = slope/6) chained like the IIR cascade, so the regions add up to exactly 1; all kernels share one Blackman window, so the bands sum to a pure delay. Kernel length is 4096 taps at 44.1/48 kHz (8192 at 88.2/96, 16384 at 176.4/192), hop = kernel/4, latency = kernel/2 + hop (3072 samples at 48 kHz), reported to the host. Gaps share one inverse FFT, so the cost is (bands + 1) inverse FFTs per channel per hop. Outputs are keyed by band slot and layout changes are crossfaded over one hop, so the delayed-sum identity holds while editing. Switching to or from Linear Phase changes the latency and restarts the crossover.

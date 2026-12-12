@@ -64,8 +64,10 @@ float EnvelopeFollower::processSample(float targetGR)
 
     float coeff;
 
-    if (targetGR < currentGR)
-        coeff = attackCoeff;   // Signal needs more gain reduction -> attack
+    // Attack whenever the gain change moves away from 0 dB (more cut for
+    // downward modes, more boost for upward modes), release otherwise.
+    if (std::abs(targetGR) > std::abs(currentGR))
+        coeff = attackCoeff;
     else
         coeff = releaseCoeff;  // Signal needs less gain reduction -> release
 
