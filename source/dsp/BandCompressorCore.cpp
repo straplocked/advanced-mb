@@ -64,7 +64,7 @@ void BandCompressorCore::updateParameters(const BandCompressorParameters& params
     envelopeR.setBandFrequency(params.bandFrequency);
 }
 
-float BandCompressorCore::process(juce::AudioBuffer<float>& buffer)
+float BandCompressorCore::process(juce::AudioBuffer<float>& buffer, const juce::AudioBuffer<float>* detector)
 {
     lastNumSamples = 0;
 
@@ -88,11 +88,19 @@ float BandCompressorCore::process(juce::AudioBuffer<float>& buffer)
     float* leftData = buffer.getWritePointer(0);
     float* rightData = isStereo ? buffer.getWritePointer(1) : nullptr;
 
+    const float* detL = leftData;
+    const float* detR = rightData;
+    if (detector != nullptr && detector->getNumChannels() > 0 && detector->getNumSamples() >= numSamples)
+    {
+        detL = detector->getReadPointer(0);
+        detR = isStereo ? detector->getReadPointer(std::min(1, detector->getNumChannels() - 1)) : nullptr;
+    }
+
     for (int i = 0; i < numSamples; ++i)
     {
         // 1. Detect level (L and R separately) -- returns dB already
-        float levelDBL = levelDetectorL.processSample(leftData[i]);
-        float levelDBR = isStereo ? levelDetectorR.processSample(rightData[i]) : levelDBL;
+        float levelDBL = levelDetectorL.processSample(detL[i]);
+        float levelDBR = isStereo ? levelDetectorR.processSample(detR[i]) : levelDBL;
 
         // 2. Apply stereo linking (blend L/R levels based on stereoLink %)
         float linkFactor = stereoLink * 0.01f; // 0.0 to 1.0

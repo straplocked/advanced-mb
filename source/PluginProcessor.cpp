@@ -111,8 +111,17 @@ void AdvancedMBProcessor::processBlock ( juce::AudioBuffer<float>& buffer,
     // Push input metering
     levelMeterData.pushInputLevel ( buffer );
 
-    // Run the multiband compression engine
-    multibandEngine.process ( buffer );
+    // Run the multiband compression engine on the main bus, with the external
+    // sidechain bus (if the host enabled it) available to the band detectors.
+    auto mainBuffer = getBusBuffer ( buffer, true, 0 );
+    const juce::AudioBuffer<float>* sidechain = nullptr;
+    juce::AudioBuffer<float> sidechainBuffer;
+    if ( getBusCount ( true ) > 1 && getChannelCountOfBus ( true, 1 ) > 0 )
+    {
+        sidechainBuffer = getBusBuffer ( buffer, true, 1 );
+        sidechain = &sidechainBuffer;
+    }
+    multibandEngine.process ( mainBuffer, sidechain );
 
     // Push per-band gain reduction to meter data using slot mapping
     for ( int pos = 0; pos < params.numBands; ++pos )

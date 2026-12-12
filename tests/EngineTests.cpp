@@ -5,6 +5,7 @@
  */
 #include "TestHelpers.h"
 #include "dsp/MultibandEngine.h"
+#include <functional>
 
 using namespace TestHelpers;
 
@@ -262,4 +263,133 @@ public:
     }
 };
 
+class RoutingTests : public juce::UnitTest
+{
+public:
+    RoutingTests() : juce::UnitTest ("Sidechain, Mid/Side and audition", "AdvancedMB") {}
+
+    static constexpr double sr = 48000.0;
+
+    struct Levels { double l, r, mid, side; };
+
+    /** Run 1.5 s of (stereo) sines through the engine; returns output RMS (dB) of the last half. */
+    static Levels run (MultibandEngine& e, std::function<void (int n, float& l, float& r, float& scL, float& scR)> gen,
+                       bool withSidechain)
+    {
+        const int total = (int) (sr * 1.5);
+        juce::AudioBuffer<float> buf (2, 480), sc (2, 480);
+        double sl = 0, sr2 = 0, sm = 0, ss = 0;
+        int count = 0;
+        for (int pos = 0; pos < total; pos += 480)
+        {
+            for (int i = 0; i < 480; ++i)
+            {
+                float l, r, a, b;
+                gen (pos + i, l, r, a, b);
+                buf.setSample (0, i, l); buf.setSample (1, i, r);
+                sc.setSample (0, i, a); sc.setSample (1, i, b);
+            }
+            e.process (buf, withSidechain ? &sc : nullptr);
+            if (pos > total / 2)
+                for (int i = 0; i < 480; ++i, ++count)
+                {
+                    const double l = buf.getSample (0, i), r = buf.getSample (1, i);
+                    sl += l * l; sr2 += r * r;
+                    sm += 0.25 * (l + r) * (l + r); ss += 0.25 * (l - r) * (l - r);
+                }
+        }
+        auto db = [count] (double x) { return 10.0 * std::log10 (std::max (1.0e-20, x / count)); };
+        return { db (sl), db (sr2), db (sm), db (ss) };
+    }
+
+    static float s1k (int n, float amp) { return amp * std::sin (2.0f * juce::MathConstants<float>::pi * 1000.0f * (float) n / (float) sr); }
+
+    static MultibandParameters compressingBand()
+    {
+        auto p = EngineTests::makeParams ({ -1, 0, -1 }, { 300.0f, 3000.0f });
+        auto& b = p.bands[0];
+        b.threshold = -30.0f; b.ratio = 10.0f; b.range = 30.0f; b.knee = 0.0f;
+        b.attackMs = 1.0f; b.releaseMs = 50.0f;
+        return p;
+    }
+
+    void runTest() override
+    {
+        const float quiet = juce::Decibels::decibelsToGain (-40.0f);
+        const float loud = juce::Decibels::decibelsToGain (-6.0f);
+
+        beginTest ("External sidechain drives the band detector");
+        {
+            auto p = compressingBand();
+            p.bands[0].scExternal = true;
+            MultibandEngine e; e.prepare (sr, 480, 2); e.updateParameters (p);
+            auto gen = [&] (int n, float& l, float& r, float& a, float& b) { l = r = s1k (n, quiet); a = b = s1k (n, loud); };
+            auto withSC = run (e, gen, true);
+            MultibandEngine e2; e2.prepare (sr, 480, 2); e2.updateParameters (p);
+            auto noSC = run (e2, gen, false);
+            const double inDB = 20.0 * std::log10 (quiet) - 3.01;
+            expectWithinAbsoluteError (noSC.l, inDB, 0.5, "without a sidechain bus the quiet band is untouched");
+            expect (withSC.l < inDB - 15.0, "loud sidechain must compress the quiet band: " + juce::String (withSC.l - inDB, 2) + " dB");
+        }
+
+        beginTest ("Free sidechain mode filters the detector");
+        {
+            auto p = compressingBand();
+            p.bands[0].scMode = 1;
+            p.bands[0].scFreqLo = 5000.0f; p.bands[0].scFreqHi = 10000.0f;
+            MultibandEngine e; e.prepare (sr, 480, 2); e.updateParameters (p);
+            auto out = run (e, [&] (int n, float& l, float& r, float& a, float& b) { l = r = s1k (n, loud); a = b = 0.0f; }, false);
+            const double inDB = 20.0 * std::log10 (loud) - 3.01;
+            expectWithinAbsoluteError (out.l, inDB, 0.5, "1 kHz is outside the 5-10 kHz detector range: no compression");
+
+            p.bands[0].scFreqLo = 500.0f; p.bands[0].scFreqHi = 2000.0f;
+            MultibandEngine e2; e2.prepare (sr, 480, 2); e2.updateParameters (p);
+            auto out2 = run (e2, [&] (int n, float& l, float& r, float& a, float& b) { l = r = s1k (n, loud); a = b = 0.0f; }, false);
+            expect (out2.l < inDB - 15.0, "1 kHz inside the detector range must compress");
+        }
+
+        beginTest ("Mid/Side mode compresses mid and side independently");
+        {
+            // Loud mid, quiet side (side is a 1 kHz cosine so it is independent).
+            auto gen = [&] (int n, float& l, float& r, float& a, float& b)
+            {
+                const float m = s1k (n, loud);
+                const float sd = quiet * std::cos (2.0f * juce::MathConstants<float>::pi * 1000.0f * (float) n / (float) sr);
+                l = m + sd; r = m - sd; a = b = 0.0f;
+            };
+            auto p = compressingBand();
+            p.bands[0].stereoMode = 1;
+            MultibandEngine e; e.prepare (sr, 480, 2); e.updateParameters (p);
+            auto ms = run (e, gen, false);
+            const double sideIn = 20.0 * std::log10 (quiet) - 3.01;
+            const double midIn = 20.0 * std::log10 (loud) - 3.01;
+            expectWithinAbsoluteError (ms.side, sideIn, 0.5, "quiet side untouched in M/S mode");
+            expect (ms.mid < midIn - 15.0, "loud mid compressed in M/S mode");
+
+            p.bands[0].stereoMode = 0;
+            MultibandEngine e2; e2.prepare (sr, 480, 2); e2.updateParameters (p);
+            auto lr = run (e2, gen, false);
+            expect (lr.side < sideIn - 15.0, "in linked L/R mode the side follows the mid's gain reduction");
+        }
+
+        beginTest ("Audition outputs what the band detector hears");
+        {
+            auto p = compressingBand();
+            p.bands[0].audition = true;
+            p.bands[0].scMode = 1;
+            p.bands[0].scFreqLo = 5000.0f; p.bands[0].scFreqHi = 10000.0f;
+            MultibandEngine e; e.prepare (sr, 480, 2); e.updateParameters (p);
+            auto out = run (e, [&] (int n, float& l, float& r, float& a, float& b) { l = r = s1k (n, loud); a = b = 0.0f; }, false);
+            expect (out.l < -40.0, "detector band 5-10 kHz hears (almost) nothing of a 1 kHz tone: " + juce::String (out.l, 1));
+
+            p.bands[0].scMode = 0;
+            MultibandEngine e2; e2.prepare (sr, 480, 2); e2.updateParameters (p);
+            auto out2 = run (e2, [&] (int n, float& l, float& r, float& a, float& b) { l = r = s1k (n, loud); a = b = 0.0f; }, false);
+            const double inDB = 20.0 * std::log10 (loud) - 3.01;
+            expectWithinAbsoluteError (out2.l, inDB, 1.0, "band-mode audition is the uncompressed band signal");
+        }
+    }
+};
+
 static EngineTests engineTests;
+static RoutingTests routingTests;

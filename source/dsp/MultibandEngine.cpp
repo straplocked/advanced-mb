@@ -25,8 +25,18 @@ void MultibandEngine::prepare(double sampleRate, int maxBlockSize, int numChanne
     for (auto& buf : fadeRegionBuffers)
         buf.setSize(currentChannels, currentBlockSize);
 
-    for (auto* b : { &inputCopy, &dryBuffer, &wetBuffer, &fadeDryBuffer, &fadeWetBuffer })
+    for (auto* b : { &inputCopy, &dryBuffer, &wetBuffer, &fadeDryBuffer, &fadeWetBuffer, &sidechainCopy, &auditionBuffer })
         b->setSize(currentChannels, currentBlockSize);
+    for (auto& b : detectorBuffers)
+        b.setSize(currentChannels, currentBlockSize);
+
+    for (auto& slot : detectorFilters)
+        for (auto& ch : slot)
+            for (auto& f : ch)
+            {
+                f.setSlope(3);
+                f.prepare(currentSampleRate);
+            }
 
     fadeLengthSamples = std::max(1, (int) std::round(kTopologyFadeSeconds * currentSampleRate));
 
@@ -49,6 +59,11 @@ void MultibandEngine::reset()
         buf.clear();
     for (auto& buf : fadeRegionBuffers)
         buf.clear();
+
+    for (auto& slot : detectorFilters)
+        for (auto& ch : slot)
+            for (auto& f : ch)
+                f.reset();
 
     fadeSamplesRemaining = 0;
     processedSinceReset = false;
@@ -114,15 +129,25 @@ void MultibandEngine::updateParameters(const MultibandParameters& params)
     crossoverBank.configure(std::max(numRegions, 1), currentCrossoverFreqs.data(), params.regionCrossoverSlope);
 
     // Update band compressors — only those with active user bands
+    auditionActive = false;
     for (int r = 0; r < numRegions; ++r)
     {
         const int slot = currentRegionSlotMap[(size_t) r];
         if (slot >= 0)
-            bandCompressors[(size_t) slot].updateParameters(params.bands[(size_t) slot]);
+        {
+            auto bp = params.bands[(size_t) slot];
+            // Mid/Side exists to give the centre and the sides their own
+            // dynamics, so M and S are always detected independently.
+            if (bp.stereoMode == 1)
+                bp.stereoLink = 0.0f;
+            bandParams[(size_t) slot] = bp;
+            bandCompressors[(size_t) slot].updateParameters(bp);
+            auditionActive = auditionActive || (bp.audition && bp.enabled);
+        }
     }
 }
 
-void MultibandEngine::process(juce::AudioBuffer<float>& buffer)
+void MultibandEngine::process(juce::AudioBuffer<float>& buffer, const juce::AudioBuffer<float>* sidechain)
 {
     const int numSamples = buffer.getNumSamples();
     const int numChannels = std::min(buffer.getNumChannels(), currentChannels);
@@ -134,14 +159,71 @@ void MultibandEngine::process(juce::AudioBuffer<float>& buffer)
 
     // Hosts may deliver blocks larger than announced in prepareToPlay():
     // process in chunks so no buffer is ever overrun or reallocated.
+    const int scChannels = (sidechain != nullptr && sidechain->getNumSamples() >= numSamples)
+                               ? std::min(sidechain->getNumChannels(), 2) : 0;
+
     std::array<float*, 2> ptrs {};
+    std::array<const float*, 2> scPtrs {};
     for (int pos = 0; pos < numSamples; pos += currentBlockSize)
     {
         const int n = std::min(currentBlockSize, numSamples - pos);
         for (int ch = 0; ch < numChannels; ++ch)
             ptrs[(size_t) ch] = buffer.getWritePointer(ch, pos);
-        processChunk(ptrs.data(), numChannels, n);
+        for (int ch = 0; ch < scChannels; ++ch)
+            scPtrs[(size_t) ch] = sidechain->getReadPointer(ch, pos);
+        processChunk(ptrs.data(), numChannels, n, scPtrs.data(), scChannels);
     }
+}
+
+const juce::AudioBuffer<float>* MultibandEngine::prepareDetector(int slot, int region,
+                                                                 const juce::AudioBuffer<float>& bandAudio,
+                                                                 bool midSide, int numChannels, int numSamples) noexcept
+{
+    const auto& bp = bandParams[(size_t) slot];
+    const bool external = bp.scExternal && hasSidechain;
+    const bool freeMode = bp.scMode == 1;
+
+    if (! external && ! freeMode)
+        return nullptr; // detector == band audio
+
+    auto& det = detectorBuffers[(size_t) slot];
+    const auto& src = external ? sidechainCopy : inputCopy;
+    for (int ch = 0; ch < numChannels; ++ch)
+        det.copyFrom(ch, 0, src, ch, 0, numSamples);
+    if (midSide)
+        MidSideProcessor::encode(det.getWritePointer(0), det.getWritePointer(1), numSamples);
+
+    // Band mode with external SC: filter the sidechain to this band's edges.
+    // Free mode: filter the (internal or external) detector to scFreqLo..Hi.
+    float lo, hi;
+    if (freeMode)
+    {
+        lo = std::min(bp.scFreqLo, bp.scFreqHi);
+        hi = std::max(bp.scFreqLo, bp.scFreqHi);
+    }
+    else
+    {
+        lo = region > 0 ? currentCrossoverFreqs[(size_t) region - 1] : Constants::kMinFrequency;
+        hi = region < numRegions - 1 ? currentCrossoverFreqs[(size_t) region] : Constants::kMaxFrequency;
+    }
+
+    const bool useHP = lo > Constants::kMinFrequency + 0.5f;
+    const bool useLP = hi < Constants::kMaxFrequency - 0.5f;
+    for (int ch = 0; ch < numChannels; ++ch)
+    {
+        auto& hp = detectorFilters[(size_t) slot][(size_t) ch][0];
+        auto& lp = detectorFilters[(size_t) slot][(size_t) ch][1];
+        hp.setFrequency(lo);
+        lp.setFrequency(hi);
+        float* d = det.getWritePointer(ch);
+        for (int i = 0; i < numSamples; ++i)
+        {
+            float l, h;
+            if (useHP) { hp.processSample(d[i], l, h); d[i] = h; }
+            if (useLP) { lp.processSample(d[i], l, h); d[i] = l; }
+        }
+    }
+    return &det;
 }
 
 void MultibandEngine::renderTopology(CrossoverFilterBank& bank,
@@ -182,10 +264,41 @@ void MultibandEngine::renderTopology(CrossoverFilterBank& bank,
         if (slot >= 0)
         {
             auto& comp = bandCompressors[(size_t) slot];
+            const auto& bp = bandParams[(size_t) slot];
+            const bool midSide = bp.stereoMode == 1 && numChannels == 2;
+
+            if (midSide)
+                MidSideProcessor::encode(reg.getWritePointer(0), reg.getWritePointer(1), numSamples);
+
             if (! useLastGains)
             {
                 juce::AudioBuffer<float> view(reg.getArrayOfWritePointers(), numChannels, numSamples);
-                comp.process(view);
+                const auto* det = prepareDetector(slot, r, view, midSide, numChannels, numSamples);
+
+                if (auditionActive && bp.audition && bp.enabled)
+                {
+                    // Monitor what the detector hears (decoded back to L/R).
+                    const auto& heard = det != nullptr ? *det : view;
+                    if (midSide)
+                    {
+                        const float* m = heard.getReadPointer(0);
+                        const float* sd = heard.getReadPointer(1);
+                        float* l = auditionBuffer.getWritePointer(0);
+                        float* rr = auditionBuffer.getWritePointer(1);
+                        for (int i = 0; i < numSamples; ++i)
+                        {
+                            l[i] += m[i] + sd[i];
+                            rr[i] += m[i] - sd[i];
+                        }
+                    }
+                    else
+                    {
+                        for (int ch = 0; ch < numChannels; ++ch)
+                            auditionBuffer.addFrom(ch, 0, heard, ch, 0, numSamples);
+                    }
+                }
+
+                comp.process(view, det);
             }
             else if (comp.getLastNumSamples() >= numSamples)
             {
@@ -193,6 +306,9 @@ void MultibandEngine::renderTopology(CrossoverFilterBank& bank,
                     juce::FloatVectorOperations::multiply(reg.getWritePointer(ch),
                                                           comp.getLastGains(ch), numSamples);
             }
+
+            if (midSide)
+                MidSideProcessor::decode(reg.getWritePointer(0), reg.getWritePointer(1), numSamples);
         }
 
         for (int ch = 0; ch < numChannels; ++ch)
@@ -200,9 +316,14 @@ void MultibandEngine::renderTopology(CrossoverFilterBank& bank,
     }
 }
 
-void MultibandEngine::processChunk(float* const* channels, int numChannels, int numSamples) noexcept
+void MultibandEngine::processChunk(float* const* channels, int numChannels, int numSamples,
+                                   const float* const* scChannels, int scNumChannels) noexcept
 {
     juce::AudioBuffer<float> io(channels, numChannels, numSamples);
+
+    hasSidechain = scNumChannels > 0;
+    for (int ch = 0; ch < numChannels && hasSidechain; ++ch)
+        sidechainCopy.copyFrom(ch, 0, scChannels[std::min(ch, scNumChannels - 1)], numSamples);
 
     const bool through = isPassThrough(numRegions, currentRegionSlotMap);
 
@@ -232,6 +353,10 @@ void MultibandEngine::processChunk(float* const* channels, int numChannels, int 
     for (auto& comp : bandCompressors)
         comp.clearLastGains();
 
+    if (auditionActive)
+        for (int ch = 0; ch < numChannels; ++ch)
+            auditionBuffer.clear(ch, 0, numSamples);
+
     renderTopology(crossoverBank, regionBuffers, numRegions, currentRegionSlotMap,
                    inputCopy, dryBuffer, wetBuffer, false, numChannels, numSamples);
 
@@ -258,6 +383,17 @@ void MultibandEngine::processChunk(float* const* channels, int numChannels, int 
             }
         }
         fadeSamplesRemaining = std::max(0, fadeSamplesRemaining - numSamples);
+    }
+
+    if (auditionActive)
+    {
+        // Audition replaces the output with the detector signal(s) of the
+        // auditioned band(s); output gain still applies.
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            dryBuffer.copyFrom(ch, 0, auditionBuffer, ch, 0, numSamples);
+            wetBuffer.copyFrom(ch, 0, auditionBuffer, ch, 0, numSamples);
+        }
     }
 
     for (int i = 0; i < numSamples; ++i)

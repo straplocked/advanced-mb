@@ -28,6 +28,14 @@ struct BandCompressorParameters
     bool expandMode = false;
     bool enabled = true;
     bool autoGain = false;
+
+    // Routing (handled by MultibandEngine)
+    int stereoMode = 0;        // 0 = L/R, 1 = Mid/Side
+    int scMode = 0;            // 0 = Band (detector follows the band), 1 = Free (scFreqLo..scFreqHi)
+    float scFreqLo = 20.0f;
+    float scFreqHi = 20000.0f;
+    bool scExternal = false;   // detector fed from the sidechain bus
+    bool audition = false;     // monitor this band's detector signal
 };
 
 class BandCompressorCore
@@ -40,8 +48,9 @@ public:
 
     void updateParameters(const BandCompressorParameters& params);
 
-    // Process a band buffer in-place, returns current GR in dB
-    float process(juce::AudioBuffer<float>& buffer);
+    // Process a band buffer in-place, returns current GR in dB.
+    // If detector is given, levels are measured on it instead of on buffer.
+    float process(juce::AudioBuffer<float>& buffer, const juce::AudioBuffer<float>* detector = nullptr);
 
     float getCurrentGainReduction() const { return currentGainReductionDB.load (std::memory_order_relaxed); }
 

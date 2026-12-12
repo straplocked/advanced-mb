@@ -46,7 +46,9 @@ public:
     void reset();
 
     void updateParameters(const MultibandParameters& params);
-    void process(juce::AudioBuffer<float>& buffer);
+    /** Process in place. sidechain (optional) is the external sidechain bus
+        with the same number of samples; used by bands with SC External on. */
+    void process(juce::AudioBuffer<float>& buffer, const juce::AudioBuffer<float>* sidechain = nullptr);
 
     /** Latency actually introduced by process(). All crossover modes are
         currently zero-latency IIR; see docs/dsp.md. */
@@ -64,7 +66,13 @@ private:
         return nRegions <= 0 || (nRegions == 1 && map[0] < 0);
     }
 
-    void processChunk(float* const* channels, int numChannels, int numSamples) noexcept;
+    void processChunk(float* const* channels, int numChannels, int numSamples,
+                      const float* const* scChannels, int scNumChannels) noexcept;
+
+    /** Build the detector signal for a band (external sidechain and/or the
+        Free-mode filter). Returns nullptr when the band's own audio is used. */
+    const juce::AudioBuffer<float>* prepareDetector(int slot, int region, const juce::AudioBuffer<float>& bandAudio,
+                                                    bool midSide, int numChannels, int numSamples) noexcept;
 
     /** Splits `in` with `bank`, writes the phase-aligned unprocessed sum to
         `dryOut` and the processed sum to `wetOut`. When useLastGains is true
@@ -80,6 +88,14 @@ private:
     CrossoverFilterBank crossoverBank;
     CrossoverFilterBank fadeBank;
     std::array<BandCompressorCore, Constants::kMaxBands> bandCompressors;
+    std::array<BandCompressorParameters, Constants::kMaxBands> bandParams {};
+
+    // Sidechain / detector filtering per slot: [slot][channel][0 = HP, 1 = LP]
+    std::array<std::array<std::array<LinkwitzRileyFilter, 2>, 2>, Constants::kMaxBands> detectorFilters;
+    std::array<juce::AudioBuffer<float>, Constants::kMaxBands> detectorBuffers;
+    juce::AudioBuffer<float> sidechainCopy, auditionBuffer;
+    bool hasSidechain = false;
+    bool auditionActive = false;
 
     std::array<juce::AudioBuffer<float>, Constants::kMaxRegions> regionBuffers;
     std::array<juce::AudioBuffer<float>, Constants::kMaxRegions> fadeRegionBuffers;

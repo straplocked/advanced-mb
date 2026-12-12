@@ -117,6 +117,12 @@ public:
             p.bands[i].lookaheadMs = bandLookahead[i]->load();
             p.bands[i].stereoLink = bandStereoLink[i]->load();
             p.bands[i].autoGain = bandAutoGain[i]->load() > 0.5f;
+            p.bands[i].stereoMode = (int)bandStereoMode[i]->load();
+            p.bands[i].scMode = (int)bandSCMode[i]->load();
+            p.bands[i].scFreqLo = bandSCFreqLo[i]->load();
+            p.bands[i].scFreqHi = bandSCFreqHi[i]->load();
+            p.bands[i].scExternal = bandSCExternal[i]->load() > 0.5f;
+            p.bands[i].audition = bandAudition[i]->load() > 0.5f;
         }
 
         return p;
