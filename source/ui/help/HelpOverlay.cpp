@@ -115,7 +115,7 @@ void HelpOverlay::drawHelpTooltip ( juce::Graphics& g, const juce::String& text,
     const float padding     = 8.0f;
     const float vertPadding = 5.0f;
 
-    g.setFont ( 12.0f );
+    g.setFont (Fonts::getBody (12.0f));
 
     // Measure text with wrapping
     juce::AttributedString attrText;
