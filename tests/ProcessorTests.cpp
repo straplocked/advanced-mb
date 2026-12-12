@@ -141,4 +141,72 @@ public:
     }
 };
 
+class PresetAndABTests : public juce::UnitTest
+{
+public:
+    PresetAndABTests() : juce::UnitTest ("Presets and A/B", "AdvancedMB") {}
+
+    static float plain (AdvancedMBProcessor& p, const juce::String& id)
+    {
+        return p.getAPVTS().getRawParameterValue (id)->load();
+    }
+
+    void runTest() override
+    {
+        beginTest ("Factory presets create their band layout");
+        {
+            AdvancedMBProcessor proc;
+            auto& pm = proc.getPresetManager();
+            for (auto& name : pm.getPresetList())
+            {
+                pm.loadPreset (name);
+                const int expected = juce::roundToInt (plain (proc, ParameterIDs::Global::numBands));
+                const auto& bands = proc.getBandManager().getActiveBands();
+                if (pm.getCurrentPresetName() != name)
+                    continue; // user presets of the machine running the test
+                expectEquals ((int) bands.size(), expected, "preset '" + name + "' band count");
+                for (size_t i = 1; i < bands.size(); ++i)
+                    expect (bands[i].leftFreqHz >= bands[i - 1].rightFreqHz - 0.01f, "bands must be ordered");
+            }
+        }
+
+        beginTest ("User preset files restore bands as well as parameters");
+        {
+            auto file = juce::File::createTempFile (".xml");
+            AdvancedMBProcessor a;
+            a.getBandManager().addBand (300.0f);
+            a.getBandManager().addBand (5000.0f);
+            a.getAPVTS().getParameter ("band0_threshold")->setValueNotifyingHost (0.25f);
+            a.getPresetManager().saveStateToFile (file);
+
+            AdvancedMBProcessor b;
+            expect (b.getPresetManager().loadStateFromFile (file));
+            expectEquals ((int) b.getBandManager().getActiveBands().size(), 2);
+            expectEquals (b.getBandManager().getNumRegionsAtomic(), a.getBandManager().getNumRegionsAtomic());
+            expectWithinAbsoluteError (b.getAPVTS().getParameter ("band0_threshold")->getValue(), 0.25f, 1.0e-4f);
+            file.deleteFile();
+        }
+
+        beginTest ("A/B switches between two independent states");
+        {
+            AdvancedMBProcessor p;
+            auto* thr = p.getAPVTS().getParameter ("band0_threshold");
+            p.getBandManager().addBand (1000.0f);
+            thr->setValueNotifyingHost (0.2f);          // edit A
+            p.swapAB();                                  // -> B (seeded from A)
+            expect (! p.isSlotAActive());
+            expectWithinAbsoluteError (thr->getValue(), 0.2f, 1.0e-4f);
+            thr->setValueNotifyingHost (0.8f);          // edit B
+            p.getBandManager().addBand (6000.0f);
+            p.swapAB();                                  // -> A
+            expectWithinAbsoluteError (thr->getValue(), 0.2f, 1.0e-4f, "A restored");
+            expectEquals ((int) p.getBandManager().getActiveBands().size(), 1, "A has one band");
+            p.swapAB();                                  // -> B
+            expectWithinAbsoluteError (thr->getValue(), 0.8f, 1.0e-4f, "B restored");
+            expectEquals ((int) p.getBandManager().getActiveBands().size(), 2, "B has two bands");
+        }
+    }
+};
+
 static ProcessorTests processorTests;
+static PresetAndABTests presetAndABTests;

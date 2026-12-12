@@ -68,6 +68,11 @@ public:
     /** Deserialize from a "BandSlotMapping" child of @p state. */
     void readFromState (const juce::ValueTree& state);
 
+    /** Replace the layout with @p n adjacent bands (slots 0..n-1, low to high)
+        split at the given n-1 crossover frequencies. Slot parameters are left
+        untouched (used by factory presets that set them explicitly). */
+    void setAdjacentBands (int n, const float* crossoverFreqs);
+
     /** Update a band's left or right edge. Called during crossover handle drag.
         @param bandPosition  the frequency-ordered band index
         @param isLeftEdge    true to move left edge, false for right edge

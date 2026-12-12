@@ -14,10 +14,12 @@ int main (int argc, char** argv)
     juce::UnitTestRunner runner;
     runner.setAssertOnFailure (false);
 
-    if (argc > 1)
-        runner.runTestsInCategory (argv[1]);
-    else
-        runner.runTestsInCategory ("AdvancedMB");
+    // Optional argument: only run tests whose name contains it.
+    juce::Array<juce::UnitTest*> selected;
+    for (auto* t : juce::UnitTest::getTestsInCategory ("AdvancedMB"))
+        if (argc < 2 || t->getName().containsIgnoreCase (argv[1]))
+            selected.add (t);
+    runner.runTests (selected);
 
     int failures = 0;
     for (int i = 0; i < runner.getNumResults(); ++i)

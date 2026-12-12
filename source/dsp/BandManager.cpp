@@ -274,6 +274,37 @@ void BandManager::setBandEdge (int bandPosition, bool isLeftEdge, float newFreqH
 }
 
 //==============================================================================
+void BandManager::setAdjacentBands (int n, const float* crossoverFreqs)
+{
+    n = std::clamp (n, 0, Constants::kMaxBands);
+
+    activeBands.clear();
+    slotUsed.fill (false);
+
+    float left = Constants::kMinFrequency;
+    for (int i = 0; i < n; ++i)
+    {
+        float right = (i == n - 1) ? Constants::kMaxFrequency
+                                   : std::clamp (crossoverFreqs[i], left, Constants::kMaxFrequency);
+        Band band;
+        band.slotIndex = i;
+        band.leftFreqHz = left;
+        band.rightFreqHz = right;
+        activeBands.push_back (band);
+        slotUsed[static_cast<size_t> (i)] = true;
+        left = right;
+    }
+
+    recomputeRegions();
+
+    if (apvtsPtr != nullptr)
+        if (auto* param = apvtsPtr->getParameter (ParameterIDs::Global::numBands))
+            param->setValueNotifyingHost (param->convertTo0to1 (static_cast<float> (activeBands.size())));
+
+    updateAtomics();
+}
+
+//==============================================================================
 void BandManager::writeToState (juce::ValueTree& state) const
 {
     // Remove any existing mapping

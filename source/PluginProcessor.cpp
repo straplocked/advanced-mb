@@ -24,6 +24,7 @@ AdvancedMBProcessor::AdvancedMBProcessor()
     paramAttachment.init ( apvts );
     bandManager.init ( apvts );
     paramAttachment.setBandManager ( &bandManager );
+    presetManager.setBandManager ( &bandManager );
 }
 
 AdvancedMBProcessor::~AdvancedMBProcessor() = default;
@@ -199,18 +200,22 @@ void AdvancedMBProcessor::copyToB()
 
 void AdvancedMBProcessor::swapAB()
 {
-    // Save current state into a temporary block
-    juce::MemoryBlock current;
-    getStateInformation ( current );
+    // The live state always belongs to the active slot. Store it there, switch
+    // slots and load the other one. The first switch seeds the other slot
+    // with a copy of the current settings (Pro-MB behaviour), so A/B starts
+    // out identical and diverges as the user edits.
+    auto& active = activeSlotIsA ? stateSlotA : stateSlotB;
+    auto& other  = activeSlotIsA ? stateSlotB : stateSlotA;
 
-    // If A has data, load A as the current state, then store the old current into A
-    // and the old A into B (effectively swapping the active state with the stored one)
-    // Simpler approach: swap A and B, then load whichever was previously the other slot.
-    std::swap ( stateSlotA, stateSlotB );
+    active.reset();
+    getStateInformation ( active );
 
-    // Load slot A as the active state (convention: A is the "active" comparison slot)
-    if ( stateSlotA.getSize() > 0 )
-        setStateInformation ( stateSlotA.getData(), static_cast<int> ( stateSlotA.getSize() ) );
+    if ( other.getSize() == 0 )
+        other = active;
+    else
+        setStateInformation ( other.getData(), static_cast<int> ( other.getSize() ) );
+
+    activeSlotIsA = ! activeSlotIsA;
 }
 
 //==============================================================================

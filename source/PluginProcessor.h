@@ -74,6 +74,7 @@ public:
     void copyToA();
     void copyToB();
     void swapAB();
+    bool isSlotAActive() const { return activeSlotIsA; }
 
 private:
     juce::UndoManager undoManager { 30000, 30 };
@@ -93,6 +94,7 @@ private:
     // A/B state storage
     juce::MemoryBlock stateSlotA;
     juce::MemoryBlock stateSlotB;
+    bool activeSlotIsA = true;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR ( AdvancedMBProcessor )
 };
