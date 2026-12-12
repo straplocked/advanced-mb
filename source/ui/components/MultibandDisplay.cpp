@@ -19,6 +19,18 @@
 MultibandDisplay::MultibandDisplay()
 {
     setOpaque ( true );
+
+    spectrumFrequencies.resize ( kSpectrumPoints );
+    for ( int i = 0; i < kSpectrumPoints; ++i )
+        spectrumFrequencies[static_cast<size_t> ( i )] =
+            MathUtils::normalizedToFrequency ( static_cast<float> ( i ) / static_cast<float> ( kSpectrumPoints - 1 ) );
+
+    visualiserPre.prepare ( kSpectrumPoints, Constants::kAnalyzerMinDB, Constants::kAnalyzerMaxDB );
+    visualiserPost.prepare ( kSpectrumPoints, Constants::kAnalyzerMinDB, Constants::kAnalyzerMaxDB );
+
+    // Raw FFT frames arrive here unsmoothed, so smooth them for display
+    visualiserPre.setSmoothing ( 0.75f );
+    visualiserPost.setSmoothing ( 0.75f );
 }
 
 MultibandDisplay::~MultibandDisplay()
@@ -91,6 +103,7 @@ void MultibandDisplay::timerCallback()
         }
     }
 
+    updateSpectrum();
     updateDisplayRange();
     repaint();
 }
@@ -103,8 +116,8 @@ void MultibandDisplay::paint ( juce::Graphics& g )
 {
     drawBackground ( g );
     drawGrid ( g );
+    drawBandRegions ( g );   // translucent band tints sit behind the spectrum
     drawSpectrum ( g );
-    drawBandRegions ( g );
     drawGainReduction ( g );
     drawRangeRegions ( g );
     drawOutputCurve ( g );
@@ -164,79 +177,90 @@ void MultibandDisplay::drawGrid ( juce::Graphics& g )
 // Layer 3 - Spectrum analyser
 //==============================================================================
 
+void MultibandDisplay::updateSpectrum()
+{
+    const float dt = 1.0f / static_cast<float> ( Constants::kUITimerHz );
+
+    if ( processor == nullptr )
+        return;
+
+    auto feed = [this] ( FFTProcessor& fft, pfs::SpectrumVisualiser& vis )
+    {
+        auto& buf = fft.getMagnitudeBuffer();
+        if ( ! buf.swapRead() )
+            return;
+
+        const double sr = fft.getSampleRate();
+        if ( sr <= 0.0 )
+            return;
+
+        const float binWidth = static_cast<float> ( sr / static_cast<double> ( fft.getFFTSize() ) );
+        pfs::SpectrumVisualiser::resampleBins ( buf.getReadPointer(), fft.getNumBins(), binWidth,
+                                                spectrumFrequencies, Constants::kAnalyzerMinDB,
+                                                spectrumScratch );
+        vis.pushFrame ( spectrumScratch.data(), static_cast<int> ( spectrumScratch.size() ) );
+    };
+
+    const int mode = processor->getParameterAttachment().getAnalyzerMode();
+    const bool showPre  = ( mode == Constants::AnalyzerPre  || mode == Constants::AnalyzerPrePost );
+    const bool showPost = ( mode == Constants::AnalyzerPost || mode == Constants::AnalyzerPrePost );
+
+    if ( showPre )  feed ( processor->getPreFFT(),  visualiserPre );
+    else            visualiserPre.clear();
+
+    if ( showPost ) feed ( processor->getPostFFT(), visualiserPost );
+    else            visualiserPost.clear();
+
+    visualiserPre.tick ( dt );
+    visualiserPost.tick ( dt );
+}
+
+void MultibandDisplay::setSpectrumGrab ( bool held )
+{
+    if ( spectrumGrabHeld == held )
+        return;
+
+    spectrumGrabHeld = held;
+    visualiserPre.setFrozen ( held );
+    visualiserPost.setFrozen ( held );
+    repaint();
+}
+
+pfs::SpectrumVisualiser::Style MultibandDisplay::preStyle() const
+{
+    pfs::SpectrumVisualiser::Style st;
+    st.accent = ColourPalette::spectrumPre.withAlpha ( 1.0f );
+    st.fillTopAlpha = 0.22f;
+    st.strokeAlpha = 0.35f;
+    st.strokeWidth = 1.0f;
+    st.trails = false;
+    st.peakHold = false;
+    return st;
+}
+
+pfs::SpectrumVisualiser::Style MultibandDisplay::postStyle() const
+{
+    pfs::SpectrumVisualiser::Style st;
+    st.accent = ColourPalette::spectrumPost.withAlpha ( 1.0f );
+    return st;
+}
+
 void MultibandDisplay::drawSpectrum ( juce::Graphics& g )
 {
     if ( processor == nullptr )
         return;
 
-    auto& preFFT  = processor->getPreFFT();
-    auto& postFFT = processor->getPostFFT();
+    auto area = getLocalBounds().toFloat();
+    visualiserPre.paint ( g, area, preStyle() );
+    visualiserPost.paint ( g, area, postStyle() );
 
-    const int numBins = preFFT.getNumBins();
-    const double sr = preFFT.getSampleRate();
-
-    if ( numBins <= 0 || sr <= 0.0 )
-        return;
-
-    // Helper lambda to build a spectrum path from a TripleBuffer
-    // The cached path is reused when no new FFT frame has arrived, so the
-    // analyser holds its last drawn state instead of flickering to silence.
-    auto buildPath = [&] ( auto& fftProc, juce::Path& path )
+    // While the mouse is held, label the loudest peaks of whichever
+    // spectrum is shown (post preferred)
+    const auto& labelled = visualiserPost.hasAnyData() ? visualiserPost : visualiserPre;
+    labelled.paintFrozenOverlay ( g, area, postStyle(), [this] ( int i )
     {
-        if ( ! fftProc.getMagnitudeBuffer().swapRead() && ! path.isEmpty() )
-            return;
-
-        const float* data = fftProc.getMagnitudeBuffer().getReadPointer();
-
-        path.clear();
-        bool started = false;
-
-        for ( int i = 1; i < numBins; ++i )
-        {
-            float freq = static_cast<float> ( i ) * static_cast<float> ( sr )
-                         / static_cast<float> ( numBins * 2 );
-
-            if ( freq < Constants::kMinFrequency || freq > Constants::kMaxFrequency )
-                continue;
-
-            // FFTProcessor already stores dBFS, so do not convert again.
-            float dB = juce::jlimit ( Constants::kAnalyzerMinDB,
-                                      Constants::kAnalyzerMaxDB, data[i] );
-
-            float x = frequencyToX ( freq );
-            float y = spectrumDbToY ( dB );
-
-            if ( ! started )
-            {
-                path.startNewSubPath ( x, y );
-                started = true;
-            }
-            else
-            {
-                path.lineTo ( x, y );
-            }
-        }
-    };
-
-    int analyzerMode = processor->getParameterAttachment().getAnalyzerMode();
-
-    // Pre spectrum
-    if ( analyzerMode == Constants::AnalyzerPre || analyzerMode == Constants::AnalyzerPrePost )
-    {
-        buildPath ( preFFT, preSpectrumPath );
-        g.setColour ( ColourPalette::spectrumPre );
-        g.strokePath ( preSpectrumPath,
-                       juce::PathStrokeType ( 1.5f, juce::PathStrokeType::curved ) );
-    }
-
-    // Post spectrum
-    if ( analyzerMode == Constants::AnalyzerPost || analyzerMode == Constants::AnalyzerPrePost )
-    {
-        buildPath ( postFFT, postSpectrumPath );
-        g.setColour ( ColourPalette::spectrumPost );
-        g.strokePath ( postSpectrumPath,
-                       juce::PathStrokeType ( 1.5f, juce::PathStrokeType::curved ) );
-    }
+        return spectrumFrequencies[static_cast<size_t> ( juce::jlimit ( 0, kSpectrumPoints - 1, i ) )];
+    } );
 }
 
 //==============================================================================
@@ -1450,6 +1474,8 @@ void MultibandDisplay::mouseDown ( const juce::MouseEvent& e )
         if ( onBandSelected )
             onBandSelected ( selectedBand );
 
+        // Hold-to-capture: freeze the analyser and label peaks until release
+        setSpectrumGrab ( true );
         return;
     }
 
@@ -1579,6 +1605,7 @@ void MultibandDisplay::mouseDrag ( const juce::MouseEvent& e )
 
 void MultibandDisplay::mouseUp ( const juce::MouseEvent& )
 {
+    setSpectrumGrab ( false );
     draggingCrossover = -1;
     draggingControlDot = -1;
     draggingRangeBand = -1;

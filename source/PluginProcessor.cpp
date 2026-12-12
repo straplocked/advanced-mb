@@ -103,9 +103,14 @@ void AdvancedMBProcessor::processBlock ( juce::AudioBuffer<float>& buffer,
     bool analyzerPost = ( params.analyzerMode == Constants::AnalyzerPost
                           || params.analyzerMode == Constants::AnalyzerPrePost );
 
+    // The analyser only looks at the main bus. When the host enables the
+    // sidechain, `buffer` also carries the sidechain channels, which would
+    // otherwise be mixed into the displayed spectrum.
+    auto mainBuffer = getBusBuffer ( buffer, true, 0 );
+
     // Push pre-compression spectrum data
     if ( analyzerPre )
-        fftProcessorPre.pushSamples ( buffer, buffer.getNumSamples() );
+        fftProcessorPre.pushSamples ( mainBuffer, mainBuffer.getNumSamples() );
 
     // Push input metering
     levelMeterData.pushInputLevel ( buffer );
@@ -125,7 +130,7 @@ void AdvancedMBProcessor::processBlock ( juce::AudioBuffer<float>& buffer,
 
     // Push post-compression spectrum data
     if ( analyzerPost )
-        fftProcessorPost.pushSamples ( buffer, buffer.getNumSamples() );
+        fftProcessorPost.pushSamples ( mainBuffer, mainBuffer.getNumSamples() );
 
     // Report latency from the oversampler / linear-phase crossover
     setLatencySamples ( multibandEngine.getLatencySamples() );

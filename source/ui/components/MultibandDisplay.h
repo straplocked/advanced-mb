@@ -15,6 +15,7 @@
 #include "../LookAndFeel/ColourPalette.h"
 #include "../../utils/Constants.h"
 #include "../../utils/MathUtils.h"
+#include "../../analyzer/PfsSpectrumVisualiser.h"
 #include "../../dsp/BandManager.h"
 #include <functional>
 
@@ -176,8 +177,16 @@ private:
     static constexpr float kGRSmoothingRelease = 0.08f;  // slow release (smooth visual decay)
 
     // Cached spectrum path data (updated per timer tick) ------------------
-    juce::Path preSpectrumPath;
-    juce::Path postSpectrumPath;
+    pfs::SpectrumVisualiser visualiserPre;
+    pfs::SpectrumVisualiser visualiserPost;
+    std::vector<float> spectrumFrequencies;   // log-spaced display frequencies
+    std::vector<float> spectrumScratch;
+    bool spectrumGrabHeld = false;           // mouse held: freeze + label peaks
+    void updateSpectrum();
+    void setSpectrumGrab ( bool held );
+    pfs::SpectrumVisualiser::Style preStyle() const;
+    pfs::SpectrumVisualiser::Style postStyle() const;
+    static constexpr int kSpectrumPoints = 384;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR ( MultibandDisplay )
 };

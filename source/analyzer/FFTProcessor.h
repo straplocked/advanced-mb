@@ -20,6 +20,7 @@ public:
     TripleBuffer<float>& getMagnitudeBuffer() { return magnitudeBuffer; }
     const TripleBuffer<float>& getMagnitudeBuffer() const { return magnitudeBuffer; }
     int getNumBins() const { return fftSize / 2 + 1; }
+    int getFFTSize() const { return fftSize; }
     double getSampleRate() const { return currentSampleRate; }
 private:
     void performFFT();
