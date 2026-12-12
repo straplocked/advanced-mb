@@ -442,5 +442,46 @@ public:
     }
 };
 
+class EngineBenchmark : public juce::UnitTest
+{
+public:
+    EngineBenchmark() : juce::UnitTest ("CPU benchmark", "AdvancedMB") {}
+
+    void runTest() override
+    {
+        beginTest ("Worst-case layout (6 bands + 7 gaps) stays well inside real time");
+        const double sr = 48000.0;
+        struct Case { const char* name; int slope; float lookahead; };
+        for (auto c : { Case { "13 regions, 24 dB/oct", 3, 0.0f },
+                        Case { "13 regions, 48 dB/oct", 5, 0.0f },
+                        Case { "13 regions, 48 dB/oct, 5 ms lookahead", 5, 5.0f } })
+        {
+            MultibandEngine e;
+            e.prepare (sr, 512, 2);
+            auto p = EngineTests::makeParams ({ -1, 0, -1, 1, -1, 2, -1, 3, -1, 4, -1, 5, -1 },
+                                              TestHelpers::logSpaced (12, 40.0f, 16000.0f), c.slope);
+            for (auto& b : p.bands) { b.threshold = -30.0f; b.ratio = 4.0f; b.lookaheadMs = c.lookahead; }
+            e.updateParameters (p);
+            juce::AudioBuffer<float> buf (2, 512);
+            juce::Random rng (1);
+            const int blocks = (int) (sr * 10.0 / 512.0); // 10 s of audio
+            const auto start = juce::Time::getMillisecondCounterHiRes();
+            for (int k = 0; k < blocks; ++k)
+            {
+                for (int ch = 0; ch < 2; ++ch)
+                    for (int i = 0; i < 512; ++i)
+                        buf.setSample (ch, i, rng.nextFloat() - 0.5f);
+                e.updateParameters (p);
+                e.process (buf);
+            }
+            const double ms = juce::Time::getMillisecondCounterHiRes() - start;
+            const double percent = ms / 10000.0 * 100.0;
+            logMessage (juce::String (c.name) + ": " + juce::String (percent, 2) + " % of one core in real time");
+            expect (percent < 50.0, "far too slow: " + juce::String (percent, 1) + " %");
+        }
+    }
+};
+
 static EngineTests engineTests;
+static EngineBenchmark engineBenchmark;
 static RoutingTests routingTests;
