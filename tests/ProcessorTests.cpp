@@ -92,6 +92,30 @@ public:
             }
         }
 
+        beginTest ("Host bypass is delay-compensated when lookahead adds latency");
+        {
+            AdvancedMBProcessor proc;
+            proc.getBandManager().addBand (1000.0f);
+            setParam (proc, "band0_lookahead", 5.0f);
+            proc.prepareToPlay (48000.0, 512);
+            juce::MidiBuffer midi;
+            juce::AudioBuffer<float> buf (4, 512);
+            buf.clear();
+            proc.processBlock (buf, midi); // picks up the lookahead -> latency
+            const int latency = proc.getLatencySamples();
+            expectEquals (latency, 240);
+
+            std::vector<float> out;
+            for (int k = 0; k < 2; ++k)
+            {
+                buf.clear();
+                if (k == 0) { buf.setSample (0, 0, 1.0f); buf.setSample (1, 0, 1.0f); }
+                proc.processBlockBypassed (buf, midi);
+                out.insert (out.end(), buf.getReadPointer (0), buf.getReadPointer (0) + 512);
+            }
+            expectEquals (argMaxAbs (out), latency, "bypassed impulse must come out after the reported latency");
+        }
+
         beginTest ("State round-trip restores bands and every parameter");
         {
             AdvancedMBProcessor a;

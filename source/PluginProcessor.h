@@ -21,6 +21,8 @@
 #include "metering/LevelMeterData.h"
 #include "presets/PresetManager.h"
 #include "utils/Constants.h"
+#include "dsp/DelayLine.h"
+#include <array>
 
 class AdvancedMBProcessor : public juce::AudioProcessor
 {
@@ -32,6 +34,7 @@ public:
     void releaseResources() override;
     bool isBusesLayoutSupported ( const BusesLayout& layouts ) const override;
     void processBlock ( juce::AudioBuffer<float>&, juce::MidiBuffer& ) override;
+    void processBlockBypassed ( juce::AudioBuffer<float>&, juce::MidiBuffer& ) override;
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
@@ -88,6 +91,9 @@ private:
     FFTProcessor fftProcessorPost;
 
     LevelMeterData levelMeterData;
+
+    // Latency-compensated bypass (lookahead delays the processed signal)
+    std::array<DelayLine, 2> bypassDelay;
 
     PresetManager presetManager;
 

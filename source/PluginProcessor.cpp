@@ -42,6 +42,9 @@ void AdvancedMBProcessor::prepareToPlay ( double sampleRate, int samplesPerBlock
     fftProcessorPre.prepare ( sampleRate, samplesPerBlock );
     fftProcessorPost.prepare ( sampleRate, samplesPerBlock );
     levelMeterData.prepare ( sampleRate );
+
+    for ( auto& d : bypassDelay )
+        d.prepare ( (int) std::ceil ( Constants::kMaxLookahead * 0.001 * sampleRate ) );
 }
 
 void AdvancedMBProcessor::releaseResources()
@@ -139,6 +142,19 @@ void AdvancedMBProcessor::processBlock ( juce::AudioBuffer<float>& buffer,
 
     // Report latency from the oversampler / linear-phase crossover
     setLatencySamples ( multibandEngine.getLatencySamples() );
+}
+
+void AdvancedMBProcessor::processBlockBypassed ( juce::AudioBuffer<float>& buffer, juce::MidiBuffer& )
+{
+    // Delay the dry signal by the reported latency so toggling bypass keeps
+    // the track time-aligned (JUCE's default bypass would not).
+    auto main = getBusBuffer ( buffer, true, 0 );
+    const int latency = getLatencySamples();
+    for ( int ch = 0; ch < std::min ( main.getNumChannels(), 2 ); ++ch )
+        bypassDelay[(size_t) ch].process ( main.getWritePointer ( ch ), main.getNumSamples(), latency );
+
+    for ( auto i = getTotalNumInputChannels(); i < getTotalNumOutputChannels(); ++i )
+        buffer.clear ( i, 0, buffer.getNumSamples() );
 }
 
 //==============================================================================
