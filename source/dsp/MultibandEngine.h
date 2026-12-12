@@ -6,7 +6,6 @@
 #pragma once
 #include "CrossoverFilterBank.h"
 #include "BandCompressorCore.h"
-#include "Oversampler.h"
 #include "MidSideProcessor.h"
 #include "../utils/Constants.h"
 #include <juce_audio_basics/juce_audio_basics.h>
@@ -49,23 +48,57 @@ public:
     void updateParameters(const MultibandParameters& params);
     void process(juce::AudioBuffer<float>& buffer);
 
+    /** Latency actually introduced by process(). All crossover modes are
+        currently zero-latency IIR; see docs/dsp.md. */
     int getLatencySamples() const;
+
+    /** Length of the crossfade used when bands are added/removed. */
+    static constexpr double kTopologyFadeSeconds = 0.03;
 
     // Per-band gain reduction for metering
     float getBandGainReduction(int bandIndex) const;
 
 private:
+    static bool isPassThrough(int nRegions, const std::array<int, Constants::kMaxRegions>& map) noexcept
+    {
+        return nRegions <= 0 || (nRegions == 1 && map[0] < 0);
+    }
+
+    void processChunk(float* const* channels, int numChannels, int numSamples) noexcept;
+
+    /** Splits `in` with `bank`, writes the phase-aligned unprocessed sum to
+        `dryOut` and the processed sum to `wetOut`. When useLastGains is true
+        the band compressors are not run; their last gain curves are applied
+        instead (used for the outgoing path of a topology crossfade). */
+    void renderTopology(CrossoverFilterBank& bank,
+                        std::array<juce::AudioBuffer<float>, Constants::kMaxRegions>& regions,
+                        int nRegions, const std::array<int, Constants::kMaxRegions>& map,
+                        const juce::AudioBuffer<float>& in,
+                        juce::AudioBuffer<float>& dryOut, juce::AudioBuffer<float>& wetOut,
+                        bool useLastGains, int numChannels, int numSamples) noexcept;
+
     CrossoverFilterBank crossoverBank;
+    CrossoverFilterBank fadeBank;
     std::array<BandCompressorCore, Constants::kMaxBands> bandCompressors;
-    Oversampler oversampler;
 
     std::array<juce::AudioBuffer<float>, Constants::kMaxRegions> regionBuffers;
-    juce::AudioBuffer<float> dryBuffer;
+    std::array<juce::AudioBuffer<float>, Constants::kMaxRegions> fadeRegionBuffers;
+    juce::AudioBuffer<float> inputCopy, dryBuffer, wetBuffer, fadeDryBuffer, fadeWetBuffer;
 
     int numRegions = 0;
     std::array<int, Constants::kMaxRegions> currentRegionSlotMap {};
-    float globalOutputGain = 1.0f;
-    float mixAmount = 1.0f;
+    std::array<float, Constants::kMaxRegionCrossovers> currentCrossoverFreqs {};
+
+    // Outgoing topology during a crossfade
+    int fadeNumRegions = 0;
+    std::array<int, Constants::kMaxRegions> fadeRegionSlotMap {};
+    int fadeSamplesRemaining = 0;
+    int fadeLengthSamples = 1;
+
+    bool prepared = false;
+    bool processedSinceReset = false;
+    juce::SmoothedValue<float> globalOutputGain { 1.0f };
+    juce::SmoothedValue<float> mixAmount { 1.0f };
 
     double currentSampleRate = 44100.0;
     int currentBlockSize = 512;

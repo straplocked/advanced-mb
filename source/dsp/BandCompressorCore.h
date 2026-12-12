@@ -9,6 +9,9 @@
 #include "EnvelopeFollower.h"
 #include "../utils/MathUtils.h"
 #include <juce_audio_basics/juce_audio_basics.h>
+#include <array>
+#include <atomic>
+#include <vector>
 
 struct BandCompressorParameters
 {
@@ -40,7 +43,14 @@ public:
     // Process a band buffer in-place, returns current GR in dB
     float process(juce::AudioBuffer<float>& buffer);
 
-    float getCurrentGainReduction() const { return currentGainReductionDB; }
+    float getCurrentGainReduction() const { return currentGainReductionDB.load (std::memory_order_relaxed); }
+
+    /** Per-sample linear gain (incl. band output gain) applied by the last
+        process() call, or nullptr if the band was bypassed / not processed.
+        Used to apply the same gain curve to a crossfade path. */
+    const float* getLastGains (int channel) const noexcept;
+    int getLastNumSamples() const noexcept { return lastNumSamples; }
+    void clearLastGains() noexcept { lastNumSamples = 0; }
 
 private:
     LevelDetector levelDetectorL, levelDetectorR;
@@ -48,8 +58,10 @@ private:
     EnvelopeFollower envelopeL, envelopeR;
 
     float stereoLink = 100.0f;
-    float outputGainLinear = 1.0f;
-    float currentGainReductionDB = 0.0f;
+    juce::SmoothedValue<float> outputGainLinear { 1.0f };
+    std::atomic<float> currentGainReductionDB { 0.0f };
+    std::array<std::vector<float>, 2> gainBuffers;
+    int lastNumSamples = 0;
     bool enabled = true;
 
     double currentSampleRate = 44100.0;

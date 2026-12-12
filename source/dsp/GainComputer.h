@@ -23,19 +23,27 @@ public:
 
     void setExpandMode(bool enabled) { expandMode = enabled; }
 
-    // Returns gain change in dB
-    // Compress mode: negative (gain reduction)
-    // Expand mode: negative below threshold (downward expansion/gating)
+    // Returns gain change in dB.
+    // The sign of Range selects the direction (as in Pro-MB):
+    //   Compress, range >= 0: downward compression above threshold (negative)
+    //   Compress, range <  0: upward compression below threshold (positive)
+    //   Expand,   range >= 0: downward expansion below threshold (negative)
+    //   Expand,   range <  0: upward expansion above threshold (positive)
+    // The magnitude of the change is always limited to |range|.
     float computeGainReduction(float inputDB) const
     {
         if (expandMode)
-            return computeExpansion(inputDB);
-        return CompressorMath::computeGainReduction(inputDB, threshold, ratio, knee, range);
+            return range >= 0.0f ? computeExpansion(inputDB) : computeUpwardExpansion(inputDB);
+
+        if (range >= 0.0f)
+            return CompressorMath::computeGainReduction(inputDB, threshold, ratio, knee, range);
+
+        return CompressorMath::computeUpwardGain(inputDB, threshold, ratio, knee, -range);
     }
 
     float computeAutoMakeupGain() const
     {
-        if (ratio <= 1.0f)
+        if (ratio <= 1.0f || range < 0.0f)
             return 0.0f;
         return -threshold * (1.0f - 1.0f / ratio);
     }
@@ -67,6 +75,25 @@ private:
 
         expansionDB = std::min(expansionDB, std::abs(range));
         return -expansionDB; // Negative = gain reduction
+    }
+
+    float computeUpwardExpansion(float inputDB) const
+    {
+        // Upward expansion: boost the part of the signal above threshold
+        float halfKnee = knee * 0.5f;
+        float boostDB;
+
+        if (inputDB <= threshold - halfKnee)
+            boostDB = 0.0f;
+        else if (inputDB >= threshold + halfKnee)
+            boostDB = (inputDB - threshold) * (ratio - 1.0f);
+        else
+        {
+            float x = inputDB - threshold + halfKnee;
+            boostDB = (ratio - 1.0f) * x * x / (2.0f * knee);
+        }
+
+        return std::min(boostDB, std::abs(range));
     }
 
     float threshold = -20.0f;
