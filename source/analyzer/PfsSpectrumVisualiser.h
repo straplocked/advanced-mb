@@ -50,6 +50,7 @@ public:
         bool  peakHold        = true;
         float minLabelHz      = 30.0f;   // ignore sub-bass rumble when labelling peaks
         float exactNoteAboveHz = 200.0f; // below this FFT resolution is coarse: note shown as "~A2"
+        juce::Point<float> badgeOffset { 8.0f, 8.0f }; // HOLD badge position from the top-left
     };
 
     struct Peak
@@ -106,6 +107,18 @@ public:
         hasData = true;
     }
 
+    /** Optionally pass the raw FFT frame (dB per linear bin) that produced the
+     *  latest pushFrame(). Peak labels then refine their frequency from the
+     *  raw bins, which is far more accurate in the bass than the display
+     *  points. Copied (no allocation once reserved); ignored while frozen. */
+    void pushRawBins (const float* binsDb, int numBins, float binWidthHz)
+    {
+        if (frozen || binsDb == nullptr || numBins < 3 || binWidthHz <= 0.0f)
+            return;
+        rawBins.assign (binsDb, binsDb + numBins);
+        rawBinWidth = binWidthHz;
+    }
+
     /** Advance peak-hold decay and trail capture. Call once per UI tick. */
     void tick (float dtSeconds)
     {
@@ -135,7 +148,7 @@ public:
     bool isFrozen() const { return frozen; }
 
     /** Clears levels to silence (e.g. when the analyser is switched off). */
-    void clear() { prepare (numPoints, dbMin, dbMax); }
+    void clear() { prepare (numPoints, dbMin, dbMax); rawBins.clear(); }
 
     int getNumPoints() const { return numPoints; }
     bool hasAnyData() const { return hasData; }
@@ -259,7 +272,7 @@ public:
             return;
 
         // Badge
-        auto badge = juce::Rectangle<float> (area.getX() + 8.0f, area.getY() + 8.0f, 46.0f, 16.0f);
+        auto badge = juce::Rectangle<float> (area.getX() + style.badgeOffset.x, area.getY() + style.badgeOffset.y, 46.0f, 16.0f);
         g.setColour (style.accent.withAlpha (0.18f));
         g.fillRoundedRectangle (badge, 3.0f);
         g.setColour (style.accent);
@@ -281,7 +294,8 @@ public:
         };
 
         std::vector<Peak> chosen;
-        for (const auto& p : findPeaks (maxPeaks * 3, 30.0f, juce::jmax (8, numPoints / 24)))
+        // Spacing ~ a semitone, so chord tones each get a label (labels stack)
+        for (const auto& p : findPeaks (maxPeaks * 3, 30.0f, juce::jmax (3, numPoints / 128)))
         {
             if (freqAt (p.position) < style.minLabelHz)
                 continue;
@@ -296,7 +310,7 @@ public:
 
         for (const auto& p : chosen)
         {
-            const float hz = freqAt (p.position);
+            const float hz = refineFromRawBins (freqAt (p.position));
             const float x = area.getX() + p.position / (float) (numPoints - 1) * area.getWidth();
             const float y = area.getY() + dbToNormY (p.dB) * area.getHeight();
 
@@ -411,6 +425,33 @@ private:
     bool hasData = false;
 
     std::vector<float> levels, peaks;
+    std::vector<float> rawBins;
+    float rawBinWidth = 0.0f;
+
+    /** Refines a peak frequency from the raw FFT bins: strongest bin within
+     *  about half a semitone of the estimate, then parabolic interpolation on its dB
+     *  neighbours (accurate to a fraction of a bin with a Hann window). */
+    float refineFromRawBins (float approxHz) const
+    {
+        const int n = (int) rawBins.size();
+        if (n < 3 || rawBinWidth <= 0.0f)
+            return approxHz;
+
+        const int centre = juce::roundToInt (approxHz / rawBinWidth);
+        int best = -1;
+        // Search about half a semitone either side (at least 2 bins)
+        const int radius = juce::jmax (2, (int) std::ceil (approxHz * 0.03f / rawBinWidth));
+        for (int b = juce::jmax (1, centre - radius); b <= juce::jmin (n - 2, centre + radius); ++b)
+            if (best < 0 || rawBins[(size_t) b] > rawBins[(size_t) best])
+                best = b;
+        if (best < 0)
+            return approxHz;
+
+        const float a = rawBins[(size_t) (best - 1)], v = rawBins[(size_t) best], c = rawBins[(size_t) (best + 1)];
+        const float denom = a - 2.0f * v + c;
+        const float offset = std::abs (denom) > 1.0e-6f ? juce::jlimit (-0.5f, 0.5f, 0.5f * (a - c) / denom) : 0.0f;
+        return ((float) best + offset) * rawBinWidth;
+    }
     std::array<std::vector<float>, kNumTrails> trails;
     int trailHead = 0, trailCount = 0;
     float trailTimer = 0.0f;

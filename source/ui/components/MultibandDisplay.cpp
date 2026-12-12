@@ -199,6 +199,7 @@ void MultibandDisplay::updateSpectrum()
                                                 spectrumFrequencies, Constants::kAnalyzerMinDB,
                                                 spectrumScratch );
         vis.pushFrame ( spectrumScratch.data(), static_cast<int> ( spectrumScratch.size() ) );
+        vis.pushRawBins ( buf.getReadPointer(), fft.getNumBins(), binWidth );
     };
 
     const int mode = processor->getParameterAttachment().getAnalyzerMode();
@@ -241,6 +242,7 @@ pfs::SpectrumVisualiser::Style MultibandDisplay::preStyle() const
 pfs::SpectrumVisualiser::Style MultibandDisplay::postStyle() const
 {
     pfs::SpectrumVisualiser::Style st;
+    st.badgeOffset = { 56.0f, 8.0f };   // clear of the dB scale on the left
     st.accent = ColourPalette::spectrumPost.withAlpha ( 1.0f );
     return st;
 }
