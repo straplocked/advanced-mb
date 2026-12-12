@@ -1015,10 +1015,16 @@ void MultibandDisplay::drawAxisLabels ( juce::Graphics& g )
     {
         float x = frequencyToX ( freq );
         juce::String text = FrequencyUtils::formatFrequency ( freq );
-        g.drawText ( text,
-                     juce::roundToInt ( x ) - 30, juce::roundToInt ( h ) - 14,
-                     60, 14,
-                     juce::Justification::centred, false );
+
+        // Keep edge labels (e.g. 20 kHz) fully inside the display
+        auto rect = juce::Rectangle<int> ( juce::roundToInt ( x ) - 30, juce::roundToInt ( h ) - 14, 60, 14 );
+        auto just = juce::Justification::centred;
+        if ( rect.getRight() > getWidth() - 2 )
+        {
+            rect = rect.withRightX ( getWidth() - 4 );
+            just = juce::Justification::centredRight;
+        }
+        g.drawText ( text, rect, just, false );
     }
 
     // dB labels along the left edge
@@ -1026,10 +1032,10 @@ void MultibandDisplay::drawAxisLabels ( juce::Graphics& g )
     {
         float y = dbToY ( dB );
         juce::String text = juce::String ( juce::roundToInt ( dB ) ) + " dB";
-        g.drawText ( text,
-                     2, juce::roundToInt ( y ) - 7,
-                     44, 14,
-                     juce::Justification::centredLeft, false );
+
+        // Clamp top/bottom labels inside the display (and above the Hz row)
+        int ty = juce::jlimit ( 2, getHeight() - 30, juce::roundToInt ( y ) - 7 );
+        g.drawText ( text, 4, ty, 44, 14, juce::Justification::centredLeft, false );
     }
 }
 

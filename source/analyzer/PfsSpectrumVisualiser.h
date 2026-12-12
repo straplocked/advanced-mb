@@ -43,17 +43,20 @@ public:
         float fillBottomAlpha = 0.02f;
         float strokeAlpha     = 0.90f;
         float strokeWidth     = 1.25f;
-        float trailAlpha      = 0.22f;   // alpha of the newest trail; older ones fade to 0
+        float trailAlpha      = 0.38f;   // alpha of the newest trail; older ones fade to 0
         float peakAlpha       = 0.45f;
         bool  fill            = true;
         bool  trails          = true;
         bool  peakHold        = true;
+        float minLabelHz      = 30.0f;   // ignore sub-bass rumble when labelling peaks
+        float exactNoteAboveHz = 200.0f; // below this FFT resolution is coarse: note shown as "~A2"
     };
 
     struct Peak
     {
         int   index = 0;
         float dB    = 0.0f;
+        float position = 0.0f;   // refined (fractional) display-point position
     };
 
     static constexpr int kNumTrails = 6;
@@ -172,7 +175,13 @@ public:
             const float v = levels[(size_t) i];
             if (v < floorDb || v < levels[(size_t) (i - 1)] || v < levels[(size_t) (i + 1)])
                 continue;
-            found.push_back ({ i, v });
+            // Parabolic interpolation for a sub-point peak position and level
+            const float a = levels[(size_t) (i - 1)], c = levels[(size_t) (i + 1)];
+            const float denom = a - 2.0f * v + c;
+            float offset = 0.0f;
+            if (std::abs (denom) > 1.0e-6f)
+                offset = juce::jlimit (-0.5f, 0.5f, 0.5f * (a - c) / denom);
+            found.push_back ({ i, v - 0.25f * (a - c) * offset, (float) i + offset });
         }
 
         std::sort (found.begin(), found.end(), [] (const Peak& a, const Peak& b) { return a.dB > b.dB; });
@@ -258,24 +267,75 @@ public:
         g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
         g.drawText ("HOLD", badge, juce::Justification::centred, false);
 
-        // Peaks
+        // Peaks: label the loudest, ignoring sub-bass rumble, then lay the
+        // labels out left to right, stacking upward when they would collide.
         g.setFont (juce::FontOptions (10.0f));
-        for (const auto& p : findPeaks (maxPeaks))
+
+        auto freqAt = [&] (float position)
         {
-            const float x = area.getX() + (float) p.index / (float) (numPoints - 1) * area.getWidth();
+            const int lo = juce::jlimit (0, numPoints - 2, (int) std::floor (position));
+            const float frac = juce::jlimit (0.0f, 1.0f, position - (float) lo);
+            const float f0 = juce::jmax (1.0f, (float) freqForIndex (lo));
+            const float f1 = juce::jmax (1.0f, (float) freqForIndex (lo + 1));
+            return f0 * std::pow (f1 / f0, frac);   // display points are log-spaced
+        };
+
+        std::vector<Peak> chosen;
+        for (const auto& p : findPeaks (maxPeaks * 3, 30.0f, juce::jmax (8, numPoints / 24)))
+        {
+            if (freqAt (p.position) < style.minLabelHz)
+                continue;
+            chosen.push_back (p);
+            if ((int) chosen.size() >= maxPeaks)
+                break;
+        }
+        std::sort (chosen.begin(), chosen.end(), [] (const Peak& a, const Peak& b) { return a.position < b.position; });
+
+        const float labelH = 15.0f;
+        std::vector<juce::Rectangle<float>> placed;
+
+        for (const auto& p : chosen)
+        {
+            const float hz = freqAt (p.position);
+            const float x = area.getX() + p.position / (float) (numPoints - 1) * area.getWidth();
             const float y = area.getY() + dbToNormY (p.dB) * area.getHeight();
 
-            g.setColour (style.accent);
-            g.fillEllipse (x - 3.0f, y - 3.0f, 6.0f, 6.0f);
             g.setColour (style.accent.withAlpha (0.35f));
             g.drawVerticalLine ((int) x, y + 4.0f, area.getBottom());
+            g.setColour (style.accent);
+            g.fillEllipse (x - 3.0f, y - 3.0f, 6.0f, 6.0f);
 
-            const auto text = formatFrequency (freqForIndex (p.index)) + "  " + noteName (freqForIndex (p.index))
-                            + "  " + juce::String (p.dB, 1) + " dB";
-            const float w = 118.0f;
-            auto label = juce::Rectangle<float> (x - w * 0.5f, y - 22.0f, w, 15.0f)
+            const auto note = hz >= style.exactNoteAboveHz ? noteName (hz) : "~" + noteName (hz);
+            const auto text = formatFrequency (hz) + "  " + note + "  " + juce::String (p.dB, 1) + " dB";
+            const float w = (float) juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), text) + 12.0f;
+
+            auto label = juce::Rectangle<float> (x - w * 0.5f, y - 8.0f - labelH, w, labelH)
                              .constrainedWithin (area.reduced (2.0f));
-            g.setColour (juce::Colours::black.withAlpha (0.65f));
+
+            // Move up until it no longer overlaps a placed label (or the badge)
+            for (int guard = 0; guard < 12; ++guard)
+            {
+                bool hit = label.intersects (badge.expanded (2.0f));
+                for (const auto& r : placed)
+                    hit = hit || label.intersects (r.expanded (2.0f));
+                if (! hit)
+                    break;
+                label = label.translated (0.0f, -(labelH + 3.0f));
+                if (label.getY() < area.getY() + 2.0f)   // out of room above: try below the dot
+                    label = label.withY (juce::jmin (y + 8.0f + (float) guard * (labelH + 3.0f),
+                                                     area.getBottom() - labelH - 2.0f));
+            }
+            placed.push_back (label);
+
+            // Leader from label to dot when the label had to move away
+            if (label.getBottom() < y - 9.0f || label.getY() > y + 9.0f)
+            {
+                g.setColour (style.accent.withAlpha (0.5f));
+                const float ly = label.getBottom() < y ? label.getBottom() : label.getY();
+                g.drawLine (juce::jlimit (label.getX(), label.getRight(), x), ly, x, y, 1.0f);
+            }
+
+            g.setColour (juce::Colours::black.withAlpha (0.72f));
             g.fillRoundedRectangle (label, 3.0f);
             g.setColour (style.labelColour);
             g.drawText (text, label, juce::Justification::centred, false);
