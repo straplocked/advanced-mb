@@ -8,7 +8,7 @@ Advanced MB is a professional multiband compressor audio plugin inspired by FabF
 
 ## Shared code (pfs-core)
 
-Fonts, value formatting (`pfs::ValueText`), `pfs::TripleBuffer` and the spectrum visualiser live in the shared JUCE module `libs/pfs-core` (submodule, repo straplocked/pfs-core), namespace `pfs`. Include `<pfs_core/pfs_core.h>`. Change shared code there, not in this repo, and keep all four Advanced plugins building.
+Fonts, value formatting (`pfs::ValueText`), `pfs::TripleBuffer`, the spectrum visualiser, the help overlay, the preset browser + favourites and (except the EQ) MIDI learn live in the shared JUCE module `libs/pfs-core` (submodule, repo straplocked/pfs-core), namespace `pfs`. Include `<pfs_core/pfs_core.h>`. Change shared code there, not in this repo, and keep all four Advanced plugins building.
 
 ## Build Commands
 
