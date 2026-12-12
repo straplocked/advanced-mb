@@ -49,7 +49,7 @@ public:
         bool  trails          = true;
         bool  peakHold        = true;
         float minLabelHz      = 30.0f;   // ignore sub-bass rumble when labelling peaks
-        float exactNoteAboveHz = 200.0f; // below this FFT resolution is coarse: note shown as "~A2"
+        float exactNoteAboveHz = 200.0f; // below this, FFT resolution is too coarse to name notes: show "~110 Hz" only
         juce::Point<float> badgeOffset { 8.0f, 8.0f }; // HOLD badge position from the top-left
     };
 
@@ -328,6 +328,14 @@ public:
         const float labelH = 15.0f;
         std::vector<juce::Rectangle<float>> placed;
 
+        // Peak dots are obstacles too, so a label never hides another peak
+        for (const auto& p : chosen)
+        {
+            const float dx = area.getX() + p.position / (float) (numPoints - 1) * area.getWidth();
+            const float dy = area.getY() + dbToNormY (p.dB) * area.getHeight();
+            placed.push_back ({ dx - 4.0f, dy - 4.0f, 8.0f, 8.0f });
+        }
+
         for (size_t pi = 0; pi < chosen.size(); ++pi)
         {
             const auto& p = chosen[pi];
@@ -340,8 +348,11 @@ public:
             g.setColour (style.accent);
             g.fillEllipse (x - 3.0f, y - 3.0f, 6.0f, 6.0f);
 
-            const auto note = hz >= style.exactNoteAboveHz ? noteName (hz) : "~" + noteName (hz);
-            const auto text = formatFrequency (hz) + "  " + note + "  " + juce::String (p.dB, 1) + " dB";
+            // Only name notes where the analysis can resolve semitones; in the
+            // bass a wrong name is worse than none.
+            const auto text = hz >= style.exactNoteAboveHz
+                ? formatFrequency (hz) + "  " + noteName (hz) + "  " + juce::String (p.dB, 1) + " dB"
+                : "~" + formatFrequency (hz) + "  " + juce::String (p.dB, 1) + " dB";
             const float w = (float) juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), text) + 12.0f;
 
             auto label = juce::Rectangle<float> (x - w * 0.5f, y - 8.0f - labelH, w, labelH)
