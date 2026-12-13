@@ -132,7 +132,7 @@ void HeaderToolbar::paint ( juce::Graphics& g )
     g.drawLine ( 0.0f, bottomY - 0.5f, bounds.getRight(), bottomY - 0.5f, 1.0f );
 
     // Title text with drop shadow (Audiowide font)
-    g.setFont ( Fonts::getTitle ( 17.5f ) );
+    g.setFont ( pfs::Fonts::getTitle ( 17.5f ) );
     g.setColour ( juce::Colour ( 0x40000000 ) );
     g.drawText ( "ADVANCED MB", 13, 1, 200, getHeight(), juce::Justification::centredLeft, true );
     g.setColour ( ColourPalette::textBright );

@@ -14,7 +14,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "../LookAndFeel/ColourPalette.h"
-#include "../LookAndFeel/Fonts.h"
+#include <pfs_core/pfs_core.h>
 #include "../../parameters/ParameterIDs.h"
 
 /**

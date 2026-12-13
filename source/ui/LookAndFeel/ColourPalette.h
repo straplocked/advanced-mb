@@ -22,7 +22,7 @@ namespace ColourPalette
     inline const juce::Colour curveArea         { 0xff0e0e18 };
     inline const juce::Colour gridLine          { 0xff141420 };
     inline const juce::Colour gridLineStrong    { 0xff1e1e2c };
-    inline const juce::Colour axisText          { 0xff6a7a6a };
+    inline const juce::Colour axisText          { 0xff7f8f7f };
 
     // =========================================================================
     // Band colours
@@ -70,7 +70,7 @@ namespace ColourPalette
     inline const juce::Colour knobBackground    { 0xff141422 };
     inline const juce::Colour knobForeground    { 0xffbbbbcc };
     inline const juce::Colour textBright        { 0xffe8e8e8 };
-    inline const juce::Colour textDim           { 0xff5a6a5a };
+    inline const juce::Colour textDim           { 0xff8a9a8a };
 
     // =========================================================================
     // Panel gradients

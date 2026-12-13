@@ -67,6 +67,12 @@ public:
     BandManager& getBandManager() { return bandManager; }
 
     // FFT data access for analyzer
+    /** Editor lifetime hooks. The spectrum analyzer FFTs only run while at
+        least one editor is open, so closed instances cost no analyzer CPU. */
+    void editorOpened() noexcept { openEditorCount.fetch_add ( 1, std::memory_order_relaxed ); }
+    void editorClosed() noexcept { openEditorCount.fetch_sub ( 1, std::memory_order_relaxed ); }
+    bool isEditorOpen() const noexcept { return openEditorCount.load ( std::memory_order_relaxed ) > 0; }
+
     FFTProcessor& getPreFFT();
     FFTProcessor& getPostFFT();
 
@@ -88,6 +94,7 @@ private:
     BandManager bandManager;
     MultibandParameterAttachment paramAttachment;
 
+    std::atomic<int> openEditorCount { 0 };
     FFTProcessor fftProcessorPre;
     FFTProcessor fftProcessorPost;
 

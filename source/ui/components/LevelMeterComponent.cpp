@@ -10,7 +10,7 @@
  */
 
 #include "LevelMeterComponent.h"
-#include "../LookAndFeel/Fonts.h"
+#include <pfs_core/pfs_core.h>
 
 LevelMeterComponent::LevelMeterComponent()
 {
@@ -78,7 +78,7 @@ void LevelMeterComponent::paint ( juce::Graphics& g )
     if ( meterLabel.isNotEmpty() )
     {
         g.setColour ( ColourPalette::axisText );
-        g.setFont ( Fonts::getBody ( 10.0f ) );
+        g.setFont ( pfs::Fonts::getBody ( 10.0f ) );
         g.drawText ( meterLabel, bounds.removeFromTop ( labelHeight ),
                      juce::Justification::centred, false );
     }

@@ -6,7 +6,7 @@
 
 #pragma once
 #include <juce_audio_basics/juce_audio_basics.h>
-#include "../analyzer/TripleBuffer.h"
+#include <pfs_core/pfs_core.h>
 #include "../utils/Constants.h"
 #include <array>
 
@@ -29,11 +29,11 @@ public:
     void pushInputLevel(const juce::AudioBuffer<float>& buffer);
     void pushOutputLevel(const juce::AudioBuffer<float>& buffer);
     void pushBandGainReduction(int bandIndex, float grDB);
-    TripleBuffer<MeterFrame>& getBuffer() { return meterBuffer; }
+    pfs::TripleBuffer<MeterFrame>& getBuffer() { return meterBuffer; }
 private:
     void publishFrame();
     float computePeakDB(const float* data, int numSamples) const;
-    TripleBuffer<MeterFrame> meterBuffer;
+    pfs::TripleBuffer<MeterFrame> meterBuffer;
     MeterFrame currentFrame;
     double currentSampleRate = 44100.0;
 };

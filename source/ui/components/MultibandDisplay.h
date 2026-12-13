@@ -15,7 +15,7 @@
 #include "../LookAndFeel/ColourPalette.h"
 #include "../../utils/Constants.h"
 #include "../../utils/MathUtils.h"
-#include "../../analyzer/PfsSpectrumVisualiser.h"
+#include <pfs_core/pfs_core.h>
 #include "../../dsp/BandManager.h"
 #include <functional>
 

@@ -15,7 +15,7 @@
 BottomControlStrip::BottomControlStrip ( juce::AudioProcessorValueTreeState& vts )
     : apvts ( vts )
 {
-    auto font = Fonts::getBody ( 11.0f );
+    auto font = pfs::Fonts::getBody ( 11.0f );
 
     // ========================= Combo box styling =========================
     auto styleCombo = [&] ( juce::ComboBox& combo, const juce::StringArray& items,
