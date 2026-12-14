@@ -117,6 +117,46 @@ int main()
     migrated = (float) state.getChild ( 0 ).getProperty ( "value" );
     check ( migrated == -30.0f, "v2 state: migration is not applied twice", migrated );
 
+    // Before v3, Dynamic Phase sounded like Minimum Phase: old states keep that sound.
+    {
+        juce::ValueTree v2 ( "AdvancedMBState" );
+        v2.setProperty ( "rangeSemantics", 2, nullptr );
+        juce::ValueTree mode ( "PARAM" );
+        mode.setProperty ( "id", "process_mode", nullptr );
+        mode.setProperty ( "value", 0, nullptr );
+        v2.appendChild ( mode, nullptr );
+        StateMigration::migrate ( v2 );
+        check ( (int) v2.getChild ( 0 ).getProperty ( "value" ) == 2, "v2 state: Dynamic Phase loads as Minimum Phase",
+                (float) (int) v2.getChild ( 0 ).getProperty ( "value" ) );
+
+        juce::ValueTree linear ( "AdvancedMBState" );
+        linear.setProperty ( "rangeSemantics", 2, nullptr );
+        juce::ValueTree lp ( "PARAM" );
+        lp.setProperty ( "id", "process_mode", nullptr );
+        lp.setProperty ( "value", 1, nullptr );
+        linear.appendChild ( lp, nullptr );
+        StateMigration::migrate ( linear );
+        check ( (int) linear.getChild ( 0 ).getProperty ( "value" ) == 1, "v2 state: Linear Phase is kept", 1.0f );
+
+        juce::ValueTree missing ( "AdvancedMBState" );
+        missing.setProperty ( "rangeSemantics", 2, nullptr );
+        StateMigration::migrate ( missing );
+        bool added = false;
+        for ( int i = 0; i < missing.getNumChildren(); ++i )
+            added = added || ( missing.getChild ( i ).getProperty ( "id" ).toString() == "process_mode"
+                               && (int) missing.getChild ( i ).getProperty ( "value" ) == 2 );
+        check ( added, "v2 state without process_mode gets Minimum Phase", added ? 1.0f : 0.0f );
+
+        juce::ValueTree v3 ( "AdvancedMBState" );
+        StateMigration::stampCurrentVersion ( v3 );
+        juce::ValueTree dyn ( "PARAM" );
+        dyn.setProperty ( "id", "process_mode", nullptr );
+        dyn.setProperty ( "value", 0, nullptr );
+        v3.appendChild ( dyn, nullptr );
+        StateMigration::migrate ( v3 );
+        check ( (int) v3.getChild ( 0 ).getProperty ( "value" ) == 0, "v3 state: Dynamic Phase stays", 0.0f );
+    }
+
     std::printf ( "\n%d failure(s)\n", failures );
     return failures == 0 ? 0 : 1;
 }

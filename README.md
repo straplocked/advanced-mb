@@ -15,7 +15,8 @@ Advanced MB is part of a family of sibling plugins: **advanced-eq**, **advanced-
 - Linkwitz-Riley crossover filters with selectable slopes (6/12/18/24/36/48 dB/oct)
 - Compress and Expand (downward expansion) modes per band
 - Percentage-based attack/release (0--100%, Pro-MB style) with frequency-dependent scaling
-- Three processing modes: Dynamic Phase (IIR), Linear Phase (FIR), Minimum Phase
+- Three processing modes: Dynamic Phase, Linear Phase (FIR), Minimum Phase (IIR)
+- Oversampling: Off, 2x, 4x (linear-phase, latency reported to the host)
 - Band/Free sidechain with configurable bandpass filter
 - Full spectrum analyzer (pre, post, or both)
 - Per-band gain reduction metering
@@ -118,9 +119,9 @@ Input -> Crossover Filter Bank -> Per-Band Compression -> Sum -> Dry/Wet Mix -> 
 
 ### Processing Modes
 
-- **Dynamic Phase** -- IIR Linkwitz-Riley crossover with minimal latency
-- **Linear Phase** -- FIR crossover that preserves phase relationships across bands
-- **Minimum Phase** -- FIR crossover with minimum-phase response
+- **Dynamic Phase** -- zero-latency IIR crossover, but only the change a band makes is added back to the untouched input, so the crossover's phase shift is heard only where (and while) a band changes the gain. With no gain change the output equals the input.
+- **Linear Phase** -- FIR crossover that preserves phase relationships across bands (adds latency)
+- **Minimum Phase** -- the plain zero-latency IIR Linkwitz-Riley crossover sum (magnitude-flat, with the crossover's phase shift always present)
 
 ## Project Structure
 

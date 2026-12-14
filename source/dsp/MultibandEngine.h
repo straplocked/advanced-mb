@@ -9,6 +9,7 @@
 #include "MidSideProcessor.h"
 #include "DelayLine.h"
 #include "LinearPhaseCrossover.h"
+#include "DynamicPhaseEQ.h"
 #include "../utils/Constants.h"
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <array>
@@ -16,7 +17,7 @@
 struct MultibandParameters
 {
     int numBands = 0;
-    int processMode = 0; // 0=dynamic, 1=linear, 2=minimum
+    int processMode = 0; // 0=dynamic, 1=linear, 2=minimum (see processChunk)
     int oversampleIndex = 0;
     int analyzerMode = 0;
     float globalOutput = 0.0f;
@@ -55,8 +56,7 @@ public:
 
     /** Latency actually introduced by process(): the band lookahead (largest
         lookahead of the active bands) plus, in Linear Phase mode, the FFT
-        crossover's delay. Dynamic/Minimum Phase use the zero-latency IIR
-        crossover. */
+        crossover's delay. Dynamic/Minimum Phase are zero latency. */
     int getLatencySamples() const;
 
     /** Upper bound of getLatencySamples() at a sample rate (for bypass delay sizing). */
@@ -100,10 +100,13 @@ private:
                         int nRegions, const std::array<int, Constants::kMaxRegions>& map,
                         const juce::AudioBuffer<float>& in,
                         juce::AudioBuffer<float>& dryOut, juce::AudioBuffer<float>& wetOut,
-                        bool useLastGains, int numChannels, int numSamples) noexcept;
+                        bool useLastGains, int numChannels, int numSamples,
+                        DynamicPhaseEQ* dynamicPhase) noexcept;
 
     CrossoverFilterBank crossoverBank;
     CrossoverFilterBank fadeBank;
+    // Dynamic Phase (process_mode == 0): band gains applied as shelves to the input.
+    DynamicPhaseEQ dynamicEQ, fadeDynamicEQ;
     std::array<BandCompressorCore, Constants::kMaxBands> bandCompressors;
     std::array<BandCompressorParameters, Constants::kMaxBands> bandParams {};
 

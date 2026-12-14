@@ -16,6 +16,8 @@ void MultibandEngine::prepare(double sampleRate, int maxBlockSize, int numChanne
 
     crossoverBank.prepare(currentSampleRate, currentBlockSize, currentChannels);
     fadeBank.prepare(currentSampleRate, currentBlockSize, currentChannels);
+    dynamicEQ.prepare(currentSampleRate);
+    fadeDynamicEQ.prepare(currentSampleRate);
 
     for (auto& comp : bandCompressors)
         comp.prepare(currentSampleRate, currentBlockSize);
@@ -68,6 +70,8 @@ void MultibandEngine::reset()
 {
     crossoverBank.reset();
     fadeBank.reset();
+    dynamicEQ.reset();
+    fadeDynamicEQ.reset();
     lookaheadBank.reset();
     linearPhaseBank.reset();
     for (auto& key : keyDelay)
@@ -157,10 +161,14 @@ void MultibandEngine::updateParameters(const MultibandParameters& incoming)
         {
             // Keep rendering the outgoing topology for a short crossfade.
             fadeBank = crossoverBank;
+            fadeDynamicEQ = dynamicEQ;
             fadeNumRegions = numRegions;
             fadeRegionSlotMap = currentRegionSlotMap;
             fadeSamplesRemaining = fadeLengthSamples;
         }
+
+        // Region indices moved: the dynamic-phase shelves restart (masked by the crossfade).
+        dynamicEQ.reset();
 
         // Slots entering the processing chain start from a clean detector.
         for (int i = 0; i < newNumRegions; ++i)
@@ -331,7 +339,8 @@ void MultibandEngine::renderTopology(CrossoverFilterBank* bank,
                                      int nRegions, const std::array<int, Constants::kMaxRegions>& map,
                                      const juce::AudioBuffer<float>& in,
                                      juce::AudioBuffer<float>& dryOut, juce::AudioBuffer<float>& wetOut,
-                                     bool useLastGains, int numChannels, int numSamples) noexcept
+                                     bool useLastGains, int numChannels, int numSamples,
+                                     DynamicPhaseEQ* dynamicPhase) noexcept
 {
     if (bank == nullptr)
     {
@@ -421,6 +430,40 @@ void MultibandEngine::renderTopology(CrossoverFilterBank* bank,
 
         for (int ch = 0; ch < numChannels; ++ch)
             wetOut.addFrom(ch, 0, reg, ch, 0, numSamples);
+    }
+
+    if (dynamicPhase != nullptr && bank != nullptr)
+    {
+        // Dynamic Phase: the crossover only fed the detectors above. The audio
+        // is the untouched input with each band's gain curve applied as
+        // minimum-phase shelves, so idle bands leave it bit-for-bit alone.
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            dryOut.copyFrom(ch, 0, in, ch, 0, numSamples);
+            wetOut.copyFrom(ch, 0, in, ch, 0, numSamples);
+        }
+
+        for (int r = 0; r < nRegions; ++r)
+        {
+            const int slot = map[(size_t) r];
+            if (slot < 0)
+                continue;
+
+            const auto& comp = bandCompressors[(size_t) slot];
+            const bool midSide = bandParams[(size_t) slot].stereoMode == 1 && numChannels == 2;
+            const bool haveGains = comp.getLastNumSamples() >= numSamples;
+            const float* gains[2] = { haveGains ? comp.getLastGains(0) : nullptr,
+                                      haveGains ? comp.getLastGains(1) : nullptr };
+            const float lo = r > 0 ? bank->getCrossoverFrequency(r - 1) : 0.0f;
+            const float hi = r < nRegions - 1 ? bank->getCrossoverFrequency(r) : 0.0f;
+
+            float* const* io = wetOut.getArrayOfWritePointers();
+            if (midSide)
+                MidSideProcessor::encode(io[0], io[1], numSamples);
+            dynamicPhase->applyBand(r, io, numChannels, numSamples, haveGains ? gains : nullptr, lo, hi);
+            if (midSide)
+                MidSideProcessor::decode(io[0], io[1], numSamples);
+        }
     }
 }
 
@@ -529,12 +572,14 @@ void MultibandEngine::processChunk(float* const* channels, int numChannels, int 
             auditionBuffer.clear(ch, 0, numSamples);
 
     renderTopology(linearPhase ? nullptr : &crossoverBank, regionBuffers, numRegions, currentRegionSlotMap,
-                   delayedInput, dryBuffer, wetBuffer, false, numChannels, numSamples);
+                   delayedInput, dryBuffer, wetBuffer, false, numChannels, numSamples,
+                   processMode == 0 ? &dynamicEQ : nullptr);
 
     if (fadeSamplesRemaining > 0 && ! linearPhase)
     {
         renderTopology(&fadeBank, fadeRegionBuffers, fadeNumRegions, fadeRegionSlotMap,
-                       delayedInput, fadeDryBuffer, fadeWetBuffer, true, numChannels, numSamples);
+                       delayedInput, fadeDryBuffer, fadeWetBuffer, true, numChannels, numSamples,
+                       processMode == 0 ? &fadeDynamicEQ : nullptr);
 
         const float step = 1.0f / (float) fadeLengthSamples;
         for (int ch = 0; ch < numChannels; ++ch)
