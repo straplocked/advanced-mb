@@ -113,10 +113,16 @@ AdvancedMBEditor::AdvancedMBEditor ( AdvancedMBProcessor& p )
                       Constants::kMaxEditorWidth,  Constants::kMaxEditorHeight );
 
     startTimerHz ( Constants::kUITimerHz );
+
+    // Paint the whole editor through OpenGL (GPU) instead of the CPU
+    // software renderer. ADVANCED_MB_DISABLE_OPENGL=1 forces software; if GL
+    // fails to start, it falls back to software by itself.
+    gpuRendering.attach ( *this, "ADVANCED_MB_DISABLE_OPENGL", ColourPalette::background );
 }
 
 AdvancedMBEditor::~AdvancedMBEditor()
 {
+    gpuRendering.detach();
     processor.editorClosed();
     stopTimer();
     setLookAndFeel ( nullptr );

@@ -21,6 +21,7 @@
 #include "ui/components/PresetBrowserPanel.h"
 #include "ui/help/HelpOverlay.h"
 #include "utils/Constants.h"
+#include <pfs_core/pfs_core.h>
 
 class AdvancedMBEditor : public juce::AudioProcessorEditor,
                          private juce::Timer
@@ -52,6 +53,9 @@ private:
     HelpOverlay helpOverlay;
 
     juce::ComponentAnimator panelAnimator;
+    // Declared last so it detaches before any component is destroyed.
+    pfs::GpuRendering gpuRendering;
+
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR ( AdvancedMBEditor )
 };
