@@ -43,7 +43,7 @@ class BandCompressorCore
 public:
     BandCompressorCore() = default;
 
-    void prepare(double sampleRate, int maxBlockSize);
+    void prepare(double sampleRate, int maxBlockSize, int rateMultiplier = 1);
     void reset();
 
     void updateParameters(const BandCompressorParameters& params);

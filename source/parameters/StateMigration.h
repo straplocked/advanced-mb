@@ -69,6 +69,11 @@ namespace StateMigration
                     if ( static_cast<int> ( child.getProperty ( "value", 0 ) ) == 0 )
                         child.setProperty ( "value", 2, nullptr ); // Dynamic -> Minimum Phase
                 }
+
+                // Oversampling did nothing before v3; keep old sessions sounding
+                // (and delaying) exactly as they did by loading them at 1x.
+                if ( child.getProperty ( "id" ).toString() == "oversample" )
+                    child.setProperty ( "value", 0, nullptr );
             }
 
             if ( ! found )

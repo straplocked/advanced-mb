@@ -8,8 +8,9 @@
 #include <algorithm>
 #include <cmath>
 
-void MultibandEngine::prepare(double sampleRate, int maxBlockSize, int numChannels)
+void MultibandEngine::prepare(double sampleRate, int maxBlockSize, int numChannels, int rateMultiplier)
 {
+    currentRateMultiplier = std::max(rateMultiplier, 1);
     currentSampleRate = sampleRate > 0.0 ? sampleRate : 44100.0;
     currentBlockSize = std::max(maxBlockSize, 1);
     currentChannels = std::clamp(numChannels, 1, 2);
@@ -20,7 +21,7 @@ void MultibandEngine::prepare(double sampleRate, int maxBlockSize, int numChanne
     fadeDynamicEQ.prepare(currentSampleRate);
 
     for (auto& comp : bandCompressors)
-        comp.prepare(currentSampleRate, currentBlockSize);
+        comp.prepare(currentSampleRate, currentBlockSize, currentRateMultiplier);
 
     for (auto& buf : regionBuffers)
         buf.setSize(currentChannels, currentBlockSize);

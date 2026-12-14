@@ -13,7 +13,7 @@ void OversampledEngine::prepare (double sampleRate, int maxBlockSize, int numCha
     channels = std::clamp (numChannels, 1, 2);
 
     for (int i = 0; i <= kMaxFactorIndex; ++i)
-        engines[(size_t) i].prepare (sampleRate * (1 << i), maxBlock * (1 << i), channels);
+        engines[(size_t) i].prepare (sampleRate * (1 << i), maxBlock * (1 << i), channels, 1 << i);
 
     oversampler.prepare (sampleRate, maxBlock, channels);
     scOversampler.prepare (sampleRate, maxBlock, 2);

@@ -7,12 +7,12 @@
 #include <cmath>
 #include <algorithm>
 
-void BandCompressorCore::prepare(double sampleRate, int maxBlockSize)
+void BandCompressorCore::prepare(double sampleRate, int maxBlockSize, int rateMultiplier)
 {
     currentSampleRate = sampleRate;
 
-    levelDetectorL.prepare(sampleRate);
-    levelDetectorR.prepare(sampleRate);
+    levelDetectorL.prepare(sampleRate, rateMultiplier);
+    levelDetectorR.prepare(sampleRate, rateMultiplier);
     envelopeL.prepare(sampleRate);
     envelopeR.prepare(sampleRate);
 

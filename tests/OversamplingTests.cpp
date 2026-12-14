@@ -35,12 +35,13 @@ public:
     }
 
     /** Runs a 1 kHz sine (peak ampDB) for 1 s; returns {gain in dB, residual vs the input delayed by the latency, in dB}. */
-    static std::pair<double, double> runSine (OversampledEngine& e, const MultibandParameters& p, float ampDB, int block = 480)
+    static std::pair<double, double> runSine (OversampledEngine& e, const MultibandParameters& p, float ampDB, int block = 480,
+                                              float freq = 1000.0f)
     {
         const float amp = juce::Decibels::decibelsToGain (ampDB);
         const int total = (int) sr;
         const int lat = e.getLatencySamples();
-        auto x = [amp] (int n) { return n < 0 ? 0.0f : amp * std::sin (2.0f * juce::MathConstants<float>::pi * 1000.0f * (float) n / (float) sr); };
+        auto x = [amp, freq] (int n) { return n < 0 ? 0.0f : amp * std::sin (2.0f * juce::MathConstants<float>::pi * freq * (float) n / (float) sr); };
 
         juce::AudioBuffer<float> buf (2, block);
         double sumIn = 0.0, sumOut = 0.0, sumErr = 0.0;
@@ -62,6 +63,37 @@ public:
                 }
         }
         return { 10.0 * std::log10 (sumOut / sumIn), 10.0 * std::log10 (sumErr / sumIn + 1.0e-30) };
+    }
+
+    /** Kick-like 60 Hz hits (50 ms decay, 4 per second) for 2 s; returns output/input level in dB over the second half. */
+    static double runHits (OversampledEngine& e, const MultibandParameters& p, int block = 480)
+    {
+        const int total = 2 * (int) sr;
+        auto x = [] (int n)
+        {
+            const int t = n % ((int) sr / 4);
+            return 0.5f * std::exp (-(float) t / (0.05f * (float) sr))
+                        * std::sin (2.0f * juce::MathConstants<float>::pi * 60.0f * (float) t / (float) sr);
+        };
+
+        juce::AudioBuffer<float> buf (2, block);
+        double sumIn = 0.0, sumOut = 0.0;
+        for (int pos = 0; pos < total; pos += block)
+        {
+            for (int i = 0; i < block; ++i)
+                for (int ch = 0; ch < 2; ++ch)
+                    buf.setSample (ch, i, x (pos + i));
+            e.updateParameters (p);
+            e.process (buf);
+            if (pos >= total / 2)
+                for (int i = 0; i < block; ++i)
+                {
+                    const double in = x (pos + i);
+                    sumIn += in * in;
+                    sumOut += (double) buf.getSample (0, i) * buf.getSample (0, i);
+                }
+        }
+        return 10.0 * std::log10 (sumOut / sumIn);
     }
 
     void runTest() override
@@ -109,6 +141,33 @@ public:
                 auto [gain, residual] = runSine (e, p, -10.0f);
                 juce::ignoreUnused (residual);
                 expectWithinAbsoluteError (gain, -7.5, 0.6, "4:1, 10 dB over, mode " + juce::String (mode) + ", factor index " + juce::String (os));
+            }
+        }
+
+        beginTest ("Oversampling does not change how hard a low band compresses");
+        {
+            // Low notes have long gaps between peaks, so a detector that
+            // releases per *fast* sample would let go 4x sooner at 4x.
+            for (int mode : { 0, 2 })
+            {
+                double gains[3] {};
+                for (int os = 0; os <= 2; ++os)
+                {
+                    OversampledEngine e;
+                    e.prepare (sr, 480, 2);
+                    auto p = params (os, mode);
+                    p.regionCrossoverFreqs[0] = 40.0f;   // band = 40 Hz .. 3 kHz
+                    auto& b = p.bands[0];
+                    b.threshold = -30.0f; b.ratio = 8.0f; b.knee = 0.0f; b.attackMs = 0.1f; b.releaseMs = 20.0f;
+                    e.updateParameters (p);
+                    gains[os] = runHits (e, p);
+                }
+                logMessage ("60 Hz hits, gain per factor, mode " + juce::String (mode) + ": " + juce::String (gains[0], 3) + " / "
+                            + juce::String (gains[1], 3) + " / " + juce::String (gains[2], 3));
+                for (int os = 1; os <= 2; ++os)
+                    expectWithinAbsoluteError (gains[os], gains[0], 0.1,
+                                               "60 Hz hits, 8:1, mode " + juce::String (mode) + ", factor index " + juce::String (os)
+                                               + " (1x " + juce::String (gains[0], 2) + " dB)");
             }
         }
 

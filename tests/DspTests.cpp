@@ -138,6 +138,16 @@ int main()
         StateMigration::migrate ( linear );
         check ( (int) linear.getChild ( 0 ).getProperty ( "value" ) == 1, "v2 state: Linear Phase is kept", 1.0f );
 
+        juce::ValueTree os ( "AdvancedMBState" );
+        os.setProperty ( "rangeSemantics", 2, nullptr );
+        juce::ValueTree osParam ( "PARAM" );
+        osParam.setProperty ( "id", "oversample", nullptr );
+        osParam.setProperty ( "value", 2, nullptr );
+        os.appendChild ( osParam, nullptr );
+        StateMigration::migrate ( os );
+        check ( (int) os.getChild ( 0 ).getProperty ( "value" ) == 0, "v2 state: Oversampling (did nothing) loads as 1x",
+                (float) (int) os.getChild ( 0 ).getProperty ( "value" ) );
+
         juce::ValueTree missing ( "AdvancedMBState" );
         missing.setProperty ( "rangeSemantics", 2, nullptr );
         StateMigration::migrate ( missing );

@@ -46,7 +46,8 @@ class MultibandEngine
 public:
     MultibandEngine() = default;
 
-    void prepare(double sampleRate, int maxBlockSize, int numChannels);
+    /** @param rateMultiplier  oversampling factor this engine runs at (1 = host rate). */
+    void prepare(double sampleRate, int maxBlockSize, int numChannels, int rateMultiplier = 1);
     void reset();
 
     void updateParameters(const MultibandParameters& params);
@@ -149,6 +150,7 @@ private:
     int fadeLengthSamples = 1;
 
     bool prepared = false;
+    int currentRateMultiplier = 1;
     bool processedSinceReset = false;
     juce::SmoothedValue<float> globalOutputGain { 1.0f };
     juce::SmoothedValue<float> mixAmount { 1.0f };
