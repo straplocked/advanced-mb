@@ -7,9 +7,11 @@
 #include "LevelDetector.h"
 #include "../utils/CompressorMath.h"
 
-void LevelDetector::prepare (double sampleRate)
+void LevelDetector::prepare (double sampleRate, int rateMultiplier)
 {
     currentSampleRate = sampleRate;
+    peakDecay = rateMultiplier <= 1 ? 0.9999f
+                                    : (float) std::pow (0.9999, 1.0 / (double) rateMultiplier);
     reset();
     setRMSWindowMs (rmsWindowMs);
 }
@@ -41,7 +43,7 @@ float LevelDetector::processSample (float input)
     if (peak && !rms)
     {
         // Pure peak detection
-        peakLevel = std::max (absSample, peakLevel * 0.9999f);
+        peakLevel = std::max (absSample, peakLevel * peakDecay);
         level = peakLevel;
     }
     else if (rms && !peak)
@@ -54,7 +56,7 @@ float LevelDetector::processSample (float input)
     else
     {
         // Combined peak+RMS (take max)
-        peakLevel = std::max (absSample, peakLevel * 0.9999f);
+        peakLevel = std::max (absSample, peakLevel * peakDecay);
         float sq = input * input;
         rmsSquared = rmsCoeff * rmsSquared + (1.0f - rmsCoeff) * sq;
         float rmsLevel = std::sqrt (rmsSquared);

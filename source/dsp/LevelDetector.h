@@ -15,7 +15,10 @@ class LevelDetector
 public:
     LevelDetector() = default;
 
-    void prepare (double sampleRate);
+    /** @param rateMultiplier  oversampling factor the detector runs at. The
+     *  peak hold decays per *host* sample, so it releases at the same speed
+     *  whatever the oversampling (1 keeps the original behaviour exactly). */
+    void prepare (double sampleRate, int rateMultiplier = 1);
     void reset();
 
     void setMode (bool usePeak, bool useRMS);
@@ -33,6 +36,7 @@ private:
 
     // Peak detection state
     float peakLevel = 0.0f;
+    float peakDecay = 0.9999f;   // per host sample at 1x
 
     // RMS state (simple one-pole)
     float rmsSquared = 0.0f;

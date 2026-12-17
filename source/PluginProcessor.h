@@ -15,7 +15,7 @@
 #include <juce_dsp/juce_dsp.h>
 #include "parameters/ParameterLayout.h"
 #include "parameters/MultibandParameterAttachment.h"
-#include "dsp/MultibandEngine.h"
+#include "dsp/OversampledEngine.h"
 #include "dsp/BandManager.h"
 #include "analyzer/FFTProcessor.h"
 #include "metering/LevelMeterData.h"
@@ -59,7 +59,8 @@ public:
     //==============================================================================
 
     juce::AudioProcessorValueTreeState& getAPVTS() { return apvts; }
-    MultibandEngine& getMultibandEngine() { return multibandEngine; }
+    MultibandEngine& getMultibandEngine() { return multibandEngine.getActiveEngine(); }
+    OversampledEngine& getOversampledEngine() { return multibandEngine; }
     MultibandParameterAttachment& getParameterAttachment() { return paramAttachment; }
     juce::UndoManager& getUndoManager() { return undoManager; }
     LevelMeterData& getLevelMeterData() { return levelMeterData; }
@@ -90,7 +91,7 @@ private:
     juce::UndoManager undoManager { 30000, 30 };
     juce::AudioProcessorValueTreeState apvts;
 
-    MultibandEngine multibandEngine;
+    OversampledEngine multibandEngine;   // MultibandEngine at 1x / 2x / 4x
     BandManager bandManager;
     MultibandParameterAttachment paramAttachment;
 

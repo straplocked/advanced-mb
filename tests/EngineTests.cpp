@@ -124,6 +124,70 @@ public:
             }
         }
 
+        beginTest ("Dynamic Phase leaves the signal untouched when no band changes the gain");
+        {
+            const std::vector<std::vector<int>> layouts { { -1, 0, -1 }, { 0, 1, 2, 3, 4, 5 },
+                                                          { -1, 0, -1, 1, -1, 2, -1, 3, -1, 4, -1, 5, -1 } };
+            for (auto& layout : layouts)
+            {
+                MultibandEngine dyn, mini;
+                dyn.prepare (sr, 512, 2);
+                mini.prepare (sr, 512, 2);
+                auto freqs = logSpaced ((int) layout.size() - 1, 50.0f, 15000.0f);
+                dyn.updateParameters (makeParams (layout, freqs, 3, 0));
+                mini.updateParameters (makeParams (layout, freqs, 3, 2));
+                auto hd = impulseThrough (dyn);
+                auto hm = impulseThrough (mini);
+                float tail = 0.0f, miniTail = 0.0f;
+                for (size_t i = 1; i < hd.size(); ++i)
+                {
+                    tail = std::max (tail, std::abs (hd[i]));
+                    miniTail = std::max (miniTail, std::abs (hm[i]));
+                }
+                expectWithinAbsoluteError (hd[0], 1.0f, 1.0e-6f, "Dynamic Phase impulse stays an impulse");
+                expect (tail < 1.0e-6f, "Dynamic Phase adds no phase shift when idle (tail " + juce::String (tail) + ")");
+                expect (miniTail > 1.0e-3f, "Minimum Phase is an allpass of the input (it does shift phase)");
+            }
+        }
+
+        beginTest ("Dynamic Phase band gain matches the Minimum Phase magnitude");
+        {
+            // From 24 dB/oct up; at 12 dB/oct the Minimum Phase bands overlap so
+            // much that the band never reaches its full gain, while the shelves do.
+            for (int slope : { 3, 5 })
+            for (float f : { 100.0f, 200.0f, 300.0f, 450.0f, 700.0f, 1000.0f, 1500.0f, 2200.0f, 3000.0f, 4500.0f, 8000.0f })
+            {
+                double gains[2] {};
+                int idx = 0;
+                for (int mode : { 0, 2 })
+                {
+                    MultibandEngine e;
+                    e.prepare (sr, 512, 2);
+                    auto p = makeParams ({ -1, 0, -1 }, { 300.0f, 3000.0f }, slope, mode);
+                    p.bands[0].outputGain = -10.0f; // static band gain
+                    e.updateParameters (p);
+                    e.reset();
+                    gains[idx++] = sineGainDB (e, f, -20.0f);
+                }
+                expectWithinAbsoluteError (gains[0], gains[1], 2.0,
+                                           "slope " + juce::String (slope) + " at " + juce::String (f) + " Hz: dynamic "
+                                           + juce::String (gains[0], 2) + " dB vs minimum " + juce::String (gains[1], 2) + " dB");
+            }
+
+            // The band's own range gets the full gain, the crossover points half of it (in dB).
+            MultibandEngine e;
+            e.prepare (sr, 512, 2);
+            auto p = makeParams ({ -1, 0, -1 }, { 300.0f, 3000.0f }, 3, 0);
+            p.bands[0].outputGain = -10.0f;
+            e.updateParameters (p);
+            e.reset();
+            expectWithinAbsoluteError (sineGainDB (e, 1000.0f, -20.0f), -10.0, 0.5, "band centre gets the band gain");
+            e.reset();
+            expectWithinAbsoluteError (sineGainDB (e, 300.0f, -20.0f), -5.0, 0.3, "crossover point gets half the gain in dB");
+            e.reset();
+            expectWithinAbsoluteError (sineGainDB (e, 50.0f, -20.0f), 0.0, 0.3, "far below the band is untouched");
+        }
+
         beginTest ("Mix below 100% stays flat (dry path is phase-aligned)");
         {
             MultibandEngine e;
@@ -226,7 +290,7 @@ public:
                 { true,  -20.0f, 2.0f, -30.0f, -30.0f, -10.0f, "downward expansion 2:1, 10 dB under" },
                 { true,  -20.0f, 2.0f,   6.0f, -10.0f, 6.0f,   "upward expansion (positive range) limited" },
             };
-            for (int mode : { 0, 1 })
+            for (int mode : { 0, 1, 2 })
             for (auto& c : cases)
             {
                 MultibandEngine e;
@@ -238,7 +302,7 @@ public:
                 e.updateParameters (p);
                 // Sine RMS is 3 dB below its peak; detector is peak-based, so feed peak = inDB.
                 const double g = sineGainDB (e, 1000.0f, c.inDB);
-                expectWithinAbsoluteError (g, (double) c.expectedDB, 0.6, juce::String (c.name) + (mode == 1 ? " (linear phase)" : ""));
+                expectWithinAbsoluteError (g, (double) c.expectedDB, 0.6, juce::String (c.name) + (mode == 1 ? " (linear phase)" : mode == 2 ? " (minimum phase)" : " (dynamic phase)"));
             }
         }
 
@@ -453,7 +517,8 @@ public:
         beginTest ("Worst-case layout (6 bands + 7 gaps) stays well inside real time");
         const double sr = 48000.0;
         struct Case { const char* name; int slope; float lookahead; int mode; };
-        for (auto c : { Case { "13 regions, 24 dB/oct", 3, 0.0f, 0 },
+        for (auto c : { Case { "13 regions, 24 dB/oct, minimum phase", 3, 0.0f, 2 },
+                        Case { "13 regions, 24 dB/oct", 3, 0.0f, 0 },
                         Case { "13 regions, 48 dB/oct", 5, 0.0f, 0 },
                         Case { "13 regions, 48 dB/oct, 5 ms lookahead", 5, 5.0f, 0 },
                         Case { "13 regions, linear phase", 3, 0.0f, 1 },

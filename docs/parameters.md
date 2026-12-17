@@ -7,7 +7,7 @@ Advanced MB exposes approximately 116 automatable parameters organized into thre
 | Parameter ID      | Display Name      | Type    | Range / Choices                                | Default       | Notes                        |
 |-------------------|-------------------|---------|------------------------------------------------|---------------|------------------------------|
 | `process_mode`    | Processing Mode   | Choice  | Dynamic Phase, Linear Phase, Minimum Phase     | Dynamic Phase | Crossover phase behavior     |
-| `oversample`      | Oversampling      | Choice  | 1x, 2x, 4x                                    | 1x            | Polyphase IIR oversampling   |
+| `oversample`      | Oversampling      | Choice  | 1x, 2x, 4x                                    | 1x            | Linear-phase FIR oversampling (adds latency) |
 | `analyzer_mode`   | Analyzer          | Choice  | Off, Pre, Post, Pre+Post                       | Off           | Spectrum analyzer display    |
 | `global_output`   | Global Output     | Float   | -30.0 .. +30.0 dB (step 0.1)                  | 0.0 dB        | Master output gain           |
 | `mix`             | Mix               | Float   | 0.0 .. 200.0 % (step 0.1)                     | 100.0 %       | Dry/wet blend (>100% = over-process) |

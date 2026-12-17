@@ -48,7 +48,7 @@ void AdvancedMBProcessor::prepareToPlay ( double sampleRate, int samplesPerBlock
     levelMeterData.prepare ( sampleRate );
 
     for ( auto& d : bypassDelay )
-        d.prepare ( MultibandEngine::getMaxLatencySamples ( sampleRate ) );
+        d.prepare ( multibandEngine.getMaxLatencySamples() );
 }
 
 void AdvancedMBProcessor::releaseResources()
