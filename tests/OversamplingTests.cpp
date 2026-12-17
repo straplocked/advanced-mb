@@ -171,6 +171,40 @@ public:
             }
         }
 
+        beginTest ("Shared oversampler keeps 15 kHz aligned with its reported latency");
+        {
+            // Guards pfs-core's exact-latency fix: JUCE's fractional-delay
+            // latency shifted the top octave in time at 4x and up.
+            pfs::Oversampler<2> os;
+            const int block = 480;
+            os.prepare (sr, block, 1);
+            for (int idx = 1; idx <= 2; ++idx)
+            {
+                os.setFactor (idx);
+                os.reset();
+                const int lat = os.getLatencySamples();
+                juce::AudioBuffer<float> buf (1, block);
+                double err = 0.0, ref = 0.0;
+                auto x = [] (int n) { return n < 0 ? 0.0 : std::sin (2.0 * juce::MathConstants<double>::pi * 15000.0 * n / sr); };
+                for (int pos = 0; pos < block * 100; pos += block)
+                {
+                    for (int i = 0; i < block; ++i)
+                        buf.setSample (0, i, (float) x (pos + i));
+                    os.upsample (buf);
+                    os.downsample (buf);
+                    if (pos >= block * 50)
+                        for (int i = 0; i < block; ++i)
+                        {
+                            const double r = x (pos + i - lat);
+                            err += (buf.getSample (0, i) - r) * (buf.getSample (0, i) - r);
+                            ref += r * r;
+                        }
+                }
+                const double residual = 10.0 * std::log10 (err / ref + 1.0e-30);
+                expect (residual < -40.0, "factor index " + juce::String (idx) + ": residual " + juce::String (residual, 1) + " dB");
+            }
+        }
+
         beginTest ("Hosts sending blocks larger than prepared are handled at 4x");
         {
             OversampledEngine e;
