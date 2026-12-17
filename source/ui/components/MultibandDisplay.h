@@ -204,5 +204,9 @@ private:
     pfs::SpectrumVisualiser::Style postStyle() const;
     static constexpr int kSpectrumPoints = 384;
 
+    // Threshold label text width per slot, re-measured only when the text changes.
+    struct LabelCache { juce::String text; int width = 0; };
+    std::array<LabelCache, Constants::kMaxBands> thresholdLabelCache;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR ( MultibandDisplay )
 };
