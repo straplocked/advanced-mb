@@ -85,5 +85,9 @@ private:
     juce::String meterLabel;
     MeterMode meterMode = MeterMode::Level;
 
+    // Values at the last repaint (skip repaints that wouldn't show).
+    float paintedPeakL = 1.0e9f, paintedPeakR = 1.0e9f, paintedRmsL = 1.0e9f, paintedRmsR = 1.0e9f,
+          paintedHoldL = 1.0e9f, paintedHoldR = 1.0e9f;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR ( LevelMeterComponent )
 };

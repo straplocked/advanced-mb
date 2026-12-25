@@ -60,7 +60,17 @@ void LevelMeterComponent::timerCallback()
     if ( peakHoldR < kMinDB )
         peakHoldR = kMinDB;
 
-    repaint();
+    // Repaint only when something would visibly move (silence, steady tones).
+    auto moved = [] ( float a, float b ) { return std::abs ( a - b ) >= 0.05f; };
+    if ( moved ( peakLevelL, paintedPeakL ) || moved ( peakLevelR, paintedPeakR )
+         || moved ( rmsLevelL, paintedRmsL ) || moved ( rmsLevelR, paintedRmsR )
+         || moved ( peakHoldL, paintedHoldL ) || moved ( peakHoldR, paintedHoldR ) )
+    {
+        paintedPeakL = peakLevelL; paintedPeakR = peakLevelR;
+        paintedRmsL = rmsLevelL;   paintedRmsR = rmsLevelR;
+        paintedHoldL = peakHoldL;  paintedHoldR = peakHoldR;
+        repaint();
+    }
 }
 
 float LevelMeterComponent::levelToY ( float dB, float meterHeight ) const

@@ -246,5 +246,6 @@ void AdvancedMBEditor::timerCallback()
                             frame.globalGR, frame.globalGR );
     }
 
-    multibandDisplay.repaint();
+    // No multibandDisplay.repaint() here: the display repaints from its own
+    // 30 Hz timer. Two unsynchronised timers could paint it up to twice a frame.
 }
