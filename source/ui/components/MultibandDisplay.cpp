@@ -16,6 +16,30 @@
 #include "../../parameters/ParameterIDs.h"
 
 //==============================================================================
+namespace
+{
+    /** Dashed horizontal or vertical line in one fill call. Graphics::drawDashedLine
+     *  issues one stroked line per dash, which on macOS costs per call. */
+    void fillDashedLine ( juce::Graphics& g, juce::Line<float> line, float dash, float gap, float thickness )
+    {
+        juce::RectangleList<float> rects;
+        const bool vertical = std::abs ( line.getStartX() - line.getEndX() ) < 0.01f;
+        const float start = vertical ? std::min ( line.getStartY(), line.getEndY() ) : std::min ( line.getStartX(), line.getEndX() );
+        const float end   = vertical ? std::max ( line.getStartY(), line.getEndY() ) : std::max ( line.getStartX(), line.getEndX() );
+        const float across = ( vertical ? line.getStartX() : line.getStartY() ) - thickness * 0.5f;
+
+        for ( float p = start; p < end; p += dash + gap )
+        {
+            const float len = std::min ( dash, end - p );
+            rects.addWithoutMerging ( vertical ? juce::Rectangle<float> ( across, p, thickness, len )
+                                               : juce::Rectangle<float> ( p, across, len, thickness ) );
+        }
+
+        g.fillRectList ( rects );
+    }
+}
+
+//==============================================================================
 MultibandDisplay::MultibandDisplay()
 {
     setOpaque ( true );
@@ -378,14 +402,20 @@ void MultibandDisplay::drawThresholds ( juce::Graphics& g )
         const float thickness = emphasised ? 2.0f : 1.25f;
         const float dashes[] = { 6.0f, 4.0f };
         g.setColour ( bandCol.brighter ( 0.3f ).withAlpha ( emphasised ? 1.0f : 0.75f ) );
-        g.drawDashedLine ( juce::Line<float> ( x0, thrY, x1, thrY ), dashes, 2, thickness );
+        fillDashedLine ( g, juce::Line<float> ( x0, thrY, x1, thrY ), dashes[0], dashes[1], thickness );
 
         // 4. Value label at the right end of the line
         g.setFont ( pfs::Fonts::getBody ( 10.0f ) );
         juce::String text = "THR " + pfs::ValueText::fixed (bp.threshold, 1) + " dBFS";
         if ( ! hasRange )
             text << ( bp.ratio <= 1.0f ? "  (ratio 1:1)" : "  (range 0)" );
-        const int textW = juce::roundToInt ( juce::GlyphArrangement::getStringWidth ( g.getCurrentFont(), text ) ) + 8;
+        auto& cache = thresholdLabelCache[static_cast<size_t> ( slot )];
+        if ( cache.text != text )
+        {
+            cache.text = text;
+            cache.width = juce::roundToInt ( juce::GlyphArrangement::getStringWidth ( g.getCurrentFont(), text ) ) + 8;
+        }
+        const int textW = cache.width;
 
         if ( x1 - x0 > static_cast<float> ( textW ) + 4.0f )
         {
@@ -741,7 +771,9 @@ void MultibandDisplay::drawOutputCurve ( juce::Graphics& g )
     // At each X we find which band (if any) we're in and compute
     // the interpolated dB value.
     juce::Path curvePath;
-    const int steps = juce::jmax ( static_cast<int> ( w ), 200 );
+    // One point per 2 px: the curves are smooth humps, and each stroked
+    // point costs (5 bands drew ~900-point paths twice every frame).
+    const int steps = juce::jmax ( static_cast<int> ( w * 0.5f ), 120 );
     int currentBandIdx = -1;   // index into bandData
 
     for ( int i = 0; i <= steps; ++i )
@@ -918,8 +950,8 @@ void MultibandDisplay::drawCrossovers ( juce::Graphics& g )
             {
                 // Solo edge: draw dashed line
                 const float dashLengths[] = { 6.0f, 4.0f };
-                g.drawDashedLine ( juce::Line<float> ( x, 0.0f, x, h ),
-                                   dashLengths, 2, isHovered || isDragging ? 2.0f : 1.5f );
+                fillDashedLine ( g, juce::Line<float> ( x, 0.0f, x, h ),
+                                 dashLengths[0], dashLengths[1], isHovered || isDragging ? 2.0f : 1.5f );
             }
         }
     }
@@ -1146,8 +1178,8 @@ void MultibandDisplay::drawHoverPreview ( juce::Graphics& g )
     // Dashed boundary lines
     g.setColour ( ColourPalette::hoverPreviewLine );
     const float dashLengths[] = { 4.0f, 4.0f };
-    g.drawDashedLine ( juce::Line<float> ( x0, 0.0f, x0, h ), dashLengths, 2, 1.0f );
-    g.drawDashedLine ( juce::Line<float> ( x1, 0.0f, x1, h ), dashLengths, 2, 1.0f );
+    fillDashedLine ( g, juce::Line<float> ( x0, 0.0f, x0, h ), dashLengths[0], dashLengths[1], 1.0f );
+    fillDashedLine ( g, juce::Line<float> ( x1, 0.0f, x1, h ), dashLengths[0], dashLengths[1], 1.0f );
 
     // Dot at center on the 0 dB line
     float zeroY = dbToY ( 0.0f );
