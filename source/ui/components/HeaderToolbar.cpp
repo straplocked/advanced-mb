@@ -57,11 +57,19 @@ HeaderToolbar::HeaderToolbar ( AdvancedMBProcessor& p )
 
     // ========================= MIDI Learn =========================
     midiLearnButton.setComponentID ( "header.midiLearn" );
-    midiLearnButton.setClickingTogglesState ( true );
     midiLearnButton.setColour ( juce::TextButton::buttonColourId, juce::Colours::transparentBlack );
     midiLearnButton.setColour ( juce::TextButton::textColourOffId, ColourPalette::textDim );
     midiLearnButton.setColour ( juce::TextButton::buttonOnColourId, juce::Colour ( 0x40FF4444 ) );
     midiLearnButton.setColour ( juce::TextButton::textColourOnId, ColourPalette::textBright );
+    midiLearnButton.onClick = [this]
+    {
+        auto& learn = processor.getMIDILearnManager();
+        if ( learn.isLearning() )
+            learn.stopLearning();
+        else
+            showMidiLearnMenu();
+        updateMidiLearnButton();
+    };
     addAndMakeVisible ( midiLearnButton );
 
     // ========================= Help =========================
@@ -88,6 +96,71 @@ void HeaderToolbar::presetChanged()
 void HeaderToolbar::updatePresetName()
 {
     presetNameButton.setButtonText ( presetManager.getCurrentPresetName() );
+}
+
+void HeaderToolbar::updateMidiLearnButton()
+{
+    midiLearnButton.setToggleState ( processor.getMIDILearnManager().isLearning(), juce::dontSendNotification );
+}
+
+void HeaderToolbar::showMidiLearnMenu()
+{
+    // Pick a control, then move a controller to map it
+    auto& learn = processor.getMIDILearnManager();
+    const auto mappings = learn.getAllMappings();
+    juce::Component::SafePointer<HeaderToolbar> safeThis ( this );
+
+    auto addControl = [&] ( juce::PopupMenu& menu, const juce::String& name, const juce::String& paramID )
+    {
+        juce::String label = name;
+        for ( const auto& [cc, mapped] : mappings )
+            if ( mapped == paramID )
+                label << "  (CC " << cc << ")";
+
+        menu.addItem ( label, [safeThis, paramID]
+        {
+            if ( safeThis != nullptr )
+            {
+                safeThis->processor.getMIDILearnManager().startLearning ( paramID );
+                safeThis->updateMidiLearnButton();
+            }
+        } );
+    };
+
+    namespace Band = ParameterIDs::Band;
+    const std::pair<const char*, juce::String> bandControls[] = {
+        { "Threshold", Band::threshold },   { "Range", Band::range },     { "Ratio", Band::ratio },
+        { "Attack", Band::attack },         { "Release", Band::release }, { "Knee", Band::knee },
+        { "Output", Band::outputGain },     { "Lookahead", Band::lookahead },
+        { "Stereo link", Band::stereoLink }, { "On / off", Band::enabled }, { "Audition", Band::audition }
+    };
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader ( "Pick a control, then move a MIDI controller" );
+    addControl ( menu, "Mix", ParameterIDs::Global::mix );
+    addControl ( menu, "Output", ParameterIDs::Global::globalOutput );
+
+    const auto& bands = processor.getBandManager();
+    for ( int i = 0; i < bands.getNumActiveBands(); ++i )
+    {
+        const int slot = bands.getSlotForPosition ( i );
+        if ( slot < 0 )
+            continue;
+
+        juce::PopupMenu bandMenu;
+        for ( const auto& [name, suffix] : bandControls )
+            addControl ( bandMenu, name, ParameterIDs::bandParam ( slot, suffix ) );
+        menu.addSubMenu ( "Band " + juce::String ( i + 1 ), bandMenu );
+    }
+
+    menu.addSeparator();
+    menu.addItem ( "Clear all mappings", ! mappings.empty(), false, [safeThis]
+    {
+        if ( safeThis != nullptr )
+            safeThis->processor.getMIDILearnManager().clearAll();
+    } );
+
+    menu.showMenuAsync ( juce::PopupMenu::Options().withTargetComponent ( &midiLearnButton ) );
 }
 
 void HeaderToolbar::showSaveDialog()

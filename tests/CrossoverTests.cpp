@@ -32,7 +32,7 @@ public:
         std::array<juce::AudioBuffer<float>, Constants::kMaxRegions> outs;
         for (auto& o : outs) { o.setSize (1, kFFTSize); o.clear(); }
 
-        bank.process (in, outs);
+        bank.process (in, outs, in.getNumSamples());
 
         std::vector<float> sum ((size_t) kFFTSize, 0.0f);
         for (int b = 0; b < numBands; ++b)
@@ -142,7 +142,7 @@ public:
                 for (int i = 0; i < 256; ++i, ++n)
                     in.setSample (0, i, std::sin (2.0f * juce::MathConstants<float>::pi * 200.0f * (float) n / (float) sr));
                 bank.configure (2, (block > 20 && (block % 2)) ? f2 : f1, 3);
-                bank.process (in, outs);
+                bank.process (in, outs, in.getNumSamples());
                 for (int i = 0; i < 256; ++i)
                 {
                     const float y = outs[0].getSample (0, i) + outs[1].getSample (0, i);

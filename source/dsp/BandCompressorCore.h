@@ -73,7 +73,9 @@ private:
     EnvelopeFollower envelopeL, envelopeR;
 
     float stereoLink = 100.0f;
-    juce::SmoothedValue<float> outputGainLinear { 1.0f };
+    // Ramps in dB: a linear ramp over tens of dB crosses the last ones in a few samples.
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> outputGainLinear { 1.0f };
+    juce::SmoothedValue<float> enabledMix { 1.0f };     // fades the band's gain in and out when it is switched
     std::atomic<float> currentGainReductionDB { 0.0f };
     std::atomic<float> currentDetectorDB { -100.0f };
     std::array<std::vector<float>, 2> gainBuffers;

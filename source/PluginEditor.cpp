@@ -246,5 +246,6 @@ void AdvancedMBEditor::timerCallback()
                             frame.globalGR, frame.globalGR );
     }
 
+    headerToolbar.updateMidiLearnButton();
     multibandDisplay.repaint();
 }

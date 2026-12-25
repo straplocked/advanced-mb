@@ -20,7 +20,8 @@ AdvancedMBProcessor::AdvancedMBProcessor()
                        .withOutput ( "Output",   juce::AudioChannelSet::stereo(), true )
                        .withInput  ( "Sidechain", juce::AudioChannelSet::stereo(), false ) ),
       apvts ( *this, &undoManager, "AdvancedMBState", ParameterLayout::createLayout() ),
-      presetManager ( apvts )
+      presetManager ( apvts ),
+      midiLearnManager ( apvts )
 {
     StateMigration::stampCurrentVersion ( apvts.state );
     paramAttachment.init ( apvts );
@@ -47,8 +48,8 @@ void AdvancedMBProcessor::prepareToPlay ( double sampleRate, int samplesPerBlock
     fftProcessorPost.prepare ( sampleRate, samplesPerBlock );
     levelMeterData.prepare ( sampleRate );
 
-    for ( auto& d : bypassDelay )
-        d.prepare ( multibandEngine.getMaxLatencySamples() );
+    hostBypass.prepare ( sampleRate, samplesPerBlock, getMainBusNumOutputChannels(),
+                         multibandEngine.getMaxLatencySamples() );
 }
 
 void AdvancedMBProcessor::releaseResources()
@@ -90,9 +91,32 @@ bool AdvancedMBProcessor::isBusesLayoutSupported ( const BusesLayout& layouts ) 
 
 //==============================================================================
 void AdvancedMBProcessor::processBlock ( juce::AudioBuffer<float>& buffer,
-                                         juce::MidiBuffer& )
+                                         juce::MidiBuffer& midiMessages )
+{
+    process ( buffer, midiMessages, false );
+}
+
+void AdvancedMBProcessor::processBlockBypassed ( juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages )
+{
+    process ( buffer, midiMessages, true );
+}
+
+void AdvancedMBProcessor::process ( juce::AudioBuffer<float>& buffer, const juce::MidiBuffer& midiMessages, bool bypassed )
 {
     juce::ScopedNoDenormals noDenormals;
+    pfs::removeInvalidSamples ( buffer );
+
+    // Bypassed audio is delayed by the reported latency and crossfaded, so
+    // switching bypass keeps the track in time and does not click.
+    auto mainBuffer = getBusBuffer ( buffer, true, 0 );
+    hostBypass.process ( mainBuffer, getLatencySamples(), bypassed,
+                         [&] ( juce::AudioBuffer<float>& ) { render ( buffer, midiMessages ); } );
+}
+
+void AdvancedMBProcessor::render ( juce::AudioBuffer<float>& buffer, const juce::MidiBuffer& midiMessages )
+{
+    // Move the parameters that are mapped to MIDI controllers
+    midiLearnManager.processMidi ( midiMessages );
 
     auto totalNumInputChannels  = getTotalNumInputChannels();
     auto totalNumOutputChannels = getTotalNumOutputChannels();
@@ -152,19 +176,6 @@ void AdvancedMBProcessor::processBlock ( juce::AudioBuffer<float>& buffer,
     setLatencySamples ( multibandEngine.getLatencySamples() );
 }
 
-void AdvancedMBProcessor::processBlockBypassed ( juce::AudioBuffer<float>& buffer, juce::MidiBuffer& )
-{
-    // Delay the dry signal by the reported latency so toggling bypass keeps
-    // the track time-aligned (JUCE's default bypass would not).
-    auto main = getBusBuffer ( buffer, true, 0 );
-    const int latency = getLatencySamples();
-    for ( int ch = 0; ch < std::min ( main.getNumChannels(), 2 ); ++ch )
-        bypassDelay[(size_t) ch].process ( main.getWritePointer ( ch ), main.getNumSamples(), latency );
-
-    for ( auto i = getTotalNumInputChannels(); i < getTotalNumOutputChannels(); ++i )
-        buffer.clear ( i, 0, buffer.getNumSamples() );
-}
-
 //==============================================================================
 juce::AudioProcessorEditor* AdvancedMBProcessor::createEditor()
 {
@@ -176,6 +187,7 @@ void AdvancedMBProcessor::getStateInformation ( juce::MemoryBlock& destData )
 {
     auto state = apvts.copyState();
     bandManager.writeToState ( state );
+    midiLearnManager.saveToState ( state );
     std::unique_ptr<juce::XmlElement> xml ( state.createXml() );
     copyXmlToBinary ( *xml, destData );
 }
@@ -189,6 +201,7 @@ void AdvancedMBProcessor::setStateInformation ( const void* data, int sizeInByte
         auto state = juce::ValueTree::fromXml ( *xml );
         StateMigration::migrate ( state );
         bandManager.readFromState ( state );
+        midiLearnManager.loadFromState ( state );
         apvts.replaceState ( state );
     }
 }
@@ -252,7 +265,13 @@ void AdvancedMBProcessor::swapAB()
     if ( other.getSize() == 0 )
         other = active;
     else
+    {
+        // A and B are two sounds: the controller mappings stay as they are
+        juce::ValueTree mappings ( "Mappings" );
+        midiLearnManager.saveToState ( mappings );
         setStateInformation ( other.getData(), static_cast<int> ( other.getSize() ) );
+        midiLearnManager.loadFromState ( mappings );
+    }
 
     activeSlotIsA = ! activeSlotIsA;
 }

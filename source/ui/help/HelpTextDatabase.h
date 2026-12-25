@@ -38,7 +38,7 @@ inline juce::String getHelpText ( const juce::String& componentID )
         { "header.undo",         "Undo \xe2\x80\x94 reverses the last parameter change (Cmd/Ctrl+Z)." },
         { "header.redo",         "Redo \xe2\x80\x94 re-applies the last undone change (Cmd/Ctrl+Shift+Z)." },
         { "header.abToggle",     "A/B Compare \xe2\x80\x94 toggles between two independent compressor states for quick comparison." },
-        { "header.midiLearn",    "MIDI Learn \xe2\x80\x94 assigns MIDI CC messages to any parameter. Click, then move a MIDI controller to map it." },
+        { "header.midiLearn",    "MIDI Learn \xe2\x80\x94 maps a MIDI controller to a control. Click, pick the control, then move the controller." },
         { "header.help",         "Help Overlay \xe2\x80\x94 toggles this contextual help layer. Hover over any control to see a description." },
 
         // =================================================================

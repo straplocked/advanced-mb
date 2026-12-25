@@ -360,7 +360,7 @@ void MultibandEngine::renderTopology(CrossoverFilterBank* bank,
     }
     else
     {
-        bank->process(in, regions);
+        bank->process(in, regions, numSamples);
     }
 
     for (int ch = 0; ch < numChannels; ++ch)
@@ -563,7 +563,7 @@ void MultibandEngine::processChunk(float* const* channels, int numChannels, int 
     if (linearPhase)
         splitLinearPhase(numChannels, numSamples);
     else if (lookaheadSamples > 0 && ! isPassThrough(numRegions, currentRegionSlotMap))
-        lookaheadBank.process(inputCopy, lookaheadRegionBuffers);
+        lookaheadBank.process(inputCopy, lookaheadRegionBuffers, numSamples);
 
     for (auto& comp : bandCompressors)
         comp.clearLastGains();

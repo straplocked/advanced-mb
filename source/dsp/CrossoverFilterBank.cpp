@@ -141,9 +141,9 @@ float CrossoverFilterBank::getCrossoverFrequency(int index) const
 }
 
 void CrossoverFilterBank::process(const juce::AudioBuffer<float>& input,
-                                  std::array<juce::AudioBuffer<float>, Constants::kMaxRegions>& bandOutputs) noexcept
+                                  std::array<juce::AudioBuffer<float>, Constants::kMaxRegions>& bandOutputs,
+                                  int numSamples) noexcept
 {
-    const int numSamples = input.getNumSamples();
     const int numChannels = std::min(input.getNumChannels(), channels);
 
     if (numBands <= 0)

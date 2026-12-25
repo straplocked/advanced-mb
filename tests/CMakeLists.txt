@@ -5,6 +5,7 @@ add_executable(AdvancedMBTests
     CrossoverTests.cpp
     EngineTests.cpp
     ProcessorTests.cpp
+    ConformanceTests.cpp
     OversamplingTests.cpp
 )
 
@@ -13,7 +14,7 @@ target_include_directories(AdvancedMBTests PRIVATE
 target_compile_definitions(AdvancedMBTests PRIVATE
     $<TARGET_PROPERTY:AdvancedMB,COMPILE_DEFINITIONS>)
 target_compile_features(AdvancedMBTests PRIVATE cxx_std_20)
-target_link_libraries(AdvancedMBTests PRIVATE AdvancedMB)
+target_link_libraries(AdvancedMBTests PRIVATE AdvancedMB pfs_test)
 
 add_test(NAME AdvancedMBTests COMMAND AdvancedMBTests)
 

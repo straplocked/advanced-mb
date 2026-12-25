@@ -13,15 +13,16 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
+#include <pfs_core/pfs_core.h>
 #include "parameters/ParameterLayout.h"
 #include "parameters/MultibandParameterAttachment.h"
 #include "dsp/OversampledEngine.h"
 #include "dsp/BandManager.h"
+#include "midi/MIDILearnManager.h"
 #include "analyzer/FFTProcessor.h"
 #include "metering/LevelMeterData.h"
 #include "presets/PresetManager.h"
 #include "utils/Constants.h"
-#include "dsp/DelayLine.h"
 #include <array>
 
 class AdvancedMBProcessor : public juce::AudioProcessor
@@ -40,7 +41,7 @@ public:
     bool hasEditor() const override { return true; }
 
     const juce::String getName() const override;
-    bool acceptsMidi() const override { return false; }
+    bool acceptsMidi() const override { return true; }     // MIDI learn
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
@@ -66,6 +67,7 @@ public:
     LevelMeterData& getLevelMeterData() { return levelMeterData; }
     PresetManager& getPresetManager() { return presetManager; }
     BandManager& getBandManager() { return bandManager; }
+    MIDILearnManager& getMIDILearnManager() { return midiLearnManager; }
 
     // FFT data access for analyzer
     /** Editor lifetime hooks. The spectrum analyzer FFTs only run while at
@@ -88,6 +90,9 @@ public:
     bool isSlotAActive() const { return activeSlotIsA; }
 
 private:
+    void process ( juce::AudioBuffer<float>&, const juce::MidiBuffer&, bool bypassed );
+    void render ( juce::AudioBuffer<float>&, const juce::MidiBuffer& );
+
     juce::UndoManager undoManager { 30000, 30 };
     juce::AudioProcessorValueTreeState apvts;
 
@@ -102,9 +107,10 @@ private:
     LevelMeterData levelMeterData;
 
     // Latency-compensated bypass (lookahead delays the processed signal)
-    std::array<DelayLine, 2> bypassDelay;
+    pfs::HostBypass hostBypass;
 
     PresetManager presetManager;
+    MIDILearnManager midiLearnManager;
 
     // A/B state storage
     juce::MemoryBlock stateSlotA;

@@ -45,7 +45,12 @@ public:
     void setLabel ( const juce::String& label ) { meterLabel = label; }
 
     /** Set meter mode: Level (normal) or GainReduction (inverted, red). */
-    void setMeterMode ( MeterMode mode ) { meterMode = mode; }
+    void setMeterMode ( MeterMode mode )
+    {
+        meterMode = mode;
+        if ( mode == MeterMode::GainReduction )
+            setLevels ( 0.0f, 0.0f, 0.0f, 0.0f );   // no gain change until audio arrives
+    }
 
 private:
     void timerCallback() override;

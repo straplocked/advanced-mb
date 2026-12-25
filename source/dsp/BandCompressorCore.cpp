@@ -20,6 +20,7 @@ void BandCompressorCore::prepare(double sampleRate, int maxBlockSize, int rateMu
         g.assign((size_t) std::max(maxBlockSize, 1), 1.0f);
 
     outputGainLinear.reset(sampleRate, 0.02);
+    enabledMix.reset(sampleRate, 0.02);
 
     reset();
 }
@@ -33,6 +34,7 @@ void BandCompressorCore::reset()
     currentGainReductionDB.store(0.0f);
     currentDetectorDB.store(-100.0f);
     outputGainLinear.setCurrentAndTargetValue(outputGainLinear.getTargetValue());
+    enabledMix.setCurrentAndTargetValue(enabled ? 1.0f : 0.0f);
     lastNumSamples = 0;
 }
 
@@ -46,6 +48,7 @@ const float* BandCompressorCore::getLastGains(int channel) const noexcept
 void BandCompressorCore::updateParameters(const BandCompressorParameters& params)
 {
     enabled = params.enabled;
+    enabledMix.setTargetValue(enabled ? 1.0f : 0.0f);
     stereoLink = params.stereoLink;
 
     gainComputer.setParameters(params.threshold, params.ratio, params.knee, params.range);
@@ -71,7 +74,7 @@ float BandCompressorCore::process(juce::AudioBuffer<float>& buffer, const juce::
 {
     lastNumSamples = 0;
 
-    if (!enabled)
+    if (!enabled && !enabledMix.isSmoothing())
     {
         currentGainReductionDB.store(0.0f, std::memory_order_relaxed);
         currentDetectorDB.store(-100.0f, std::memory_order_relaxed);
@@ -149,7 +152,17 @@ float BandCompressorCore::process(juce::AudioBuffer<float>& buffer, const juce::
         // 6. Combine with (smoothed) band output gain and apply
         const float out = outputGainLinear.getNextValue();
         gainL *= out;
-        gainR = isStereo ? gainR * out : gainL;
+        gainR *= out;
+        if (enabledMix.isSmoothing() || !enabled)
+        {
+            // Switched on or off: fade the gain in dB, starting and ending gently.
+            const float x = enabledMix.getNextValue();
+            const float mix = x * x * (3.0f - 2.0f * x);
+            gainL = std::pow(gainL, mix);
+            gainR = std::pow(gainR, mix);
+        }
+        if (!isStereo)
+            gainR = gainL;
         gainsL[i] = gainL;
         gainsR[i] = gainR;
 
