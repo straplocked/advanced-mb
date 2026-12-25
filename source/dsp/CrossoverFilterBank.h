@@ -30,9 +30,12 @@ public:
     // Split input into region outputs (up to kMaxRegions).
     // The band outputs are phase-compensated so their plain sum is a
     // magnitude-flat allpass of the input. bandOutputs must already hold at
-    // least input.getNumSamples() samples (no allocation happens here).
+    // least numSamples samples (no allocation happens here). numSamples is
+    // passed separately because the input is usually a work buffer sized for
+    // the largest block, not for the current one.
     void process(const juce::AudioBuffer<float>& input,
-                 std::array<juce::AudioBuffer<float>, Constants::kMaxRegions>& bandOutputs) noexcept;
+                 std::array<juce::AudioBuffer<float>, Constants::kMaxRegions>& bandOutputs,
+                 int numSamples) noexcept;
 
     int getNumBands() const { return numBands; }
     float getCrossoverFrequency(int index) const;

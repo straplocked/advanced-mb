@@ -249,8 +249,11 @@ public:
             for (int i = 0; i < 3; ++i)
             {
                 os->setValueNotifyingHost (os->convertTo0to1 ((float) i));
-                buf.clear();
-                proc.processBlock (buf, midi);
+                for (int block = 0; block < 4; ++block)     // the switch waits for a short fade
+                {
+                    buf.clear();
+                    proc.processBlock (buf, midi);
+                }
                 latencies[i] = proc.getLatencySamples();
                 expectEquals (latencies[i], proc.getOversampledEngine().getLatencySamples());
             }

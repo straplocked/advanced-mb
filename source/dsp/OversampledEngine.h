@@ -29,7 +29,12 @@ public:
     void prepare (double sampleRate, int maxBlockSize, int numChannels);
     void reset();
 
-    /** Audio thread. Picks the engine for params.oversampleIndex and passes the parameters on. */
+    /** Audio thread. Picks the engine for params.oversampleIndex and passes the parameters on.
+
+        Changes that would make the output jump (processing mode, oversampling,
+        lookahead, a band's stereo mode or audition) wait until the output has
+        been faded out for 5 ms, and are faded in again once the new path
+        delivers audio. */
     void updateParameters (const MultibandParameters& params);
 
     void process (juce::AudioBuffer<float>& buffer, const juce::AudioBuffer<float>* sidechain = nullptr);
@@ -49,10 +54,34 @@ public:
     float getBandDetectorLevel (int band) const { return getActiveEngine().getBandDetectorLevel (band); }
 
 private:
+    /** The settings that can't be changed without a jump in the output. */
+    struct Structure
+    {
+        int oversampleIndex = 0, processMode = 0;
+        float lookaheadMs = 0.0f;
+        std::array<int, Constants::kMaxBands> stereoMode {};
+        std::array<bool, Constants::kMaxBands> audition {};
+        bool operator== (const Structure&) const = default;
+    };
+
+    enum class Fade { none, out, in };
+
+    static Structure structureOf (const MultibandParameters& params);
+    void apply (const MultibandParameters& params);
+    void finishFade();
+    void applyFade (juce::AudioBuffer<float>& io);
     void processChunk (juce::AudioBuffer<float>& io, const juce::AudioBuffer<float>* sidechain);
 
     std::array<MultibandEngine, kMaxFactorIndex + 1> engines;
     pfs::Oversampler<kMaxFactorIndex> oversampler, scOversampler;
+
+    MultibandParameters pending;
+    Structure applied;
+    Fade fade = Fade::none;
+    float fadeGain = 1.0f;
+    float fadeStep = 0.004f;
+    int fadeHoldSamples = 0;
+    bool processedSinceReset = false;
 
     int activeIndex = 0;
     int maxBlock = 512;

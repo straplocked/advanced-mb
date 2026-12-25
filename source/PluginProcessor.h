@@ -13,6 +13,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
+#include <pfs_core/pfs_core.h>
 #include "parameters/ParameterLayout.h"
 #include "parameters/MultibandParameterAttachment.h"
 #include "dsp/OversampledEngine.h"
@@ -21,7 +22,6 @@
 #include "metering/LevelMeterData.h"
 #include "presets/PresetManager.h"
 #include "utils/Constants.h"
-#include "dsp/DelayLine.h"
 #include <array>
 
 class AdvancedMBProcessor : public juce::AudioProcessor
@@ -88,6 +88,9 @@ public:
     bool isSlotAActive() const { return activeSlotIsA; }
 
 private:
+    void process ( juce::AudioBuffer<float>&, bool bypassed );
+    void render ( juce::AudioBuffer<float>& );
+
     juce::UndoManager undoManager { 30000, 30 };
     juce::AudioProcessorValueTreeState apvts;
 
@@ -102,7 +105,7 @@ private:
     LevelMeterData levelMeterData;
 
     // Latency-compensated bypass (lookahead delays the processed signal)
-    std::array<DelayLine, 2> bypassDelay;
+    pfs::HostBypass hostBypass;
 
     PresetManager presetManager;
 

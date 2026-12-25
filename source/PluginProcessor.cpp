@@ -47,8 +47,8 @@ void AdvancedMBProcessor::prepareToPlay ( double sampleRate, int samplesPerBlock
     fftProcessorPost.prepare ( sampleRate, samplesPerBlock );
     levelMeterData.prepare ( sampleRate );
 
-    for ( auto& d : bypassDelay )
-        d.prepare ( multibandEngine.getMaxLatencySamples() );
+    hostBypass.prepare ( sampleRate, samplesPerBlock, getMainBusNumOutputChannels(),
+                         multibandEngine.getMaxLatencySamples() );
 }
 
 void AdvancedMBProcessor::releaseResources()
@@ -92,8 +92,28 @@ bool AdvancedMBProcessor::isBusesLayoutSupported ( const BusesLayout& layouts ) 
 void AdvancedMBProcessor::processBlock ( juce::AudioBuffer<float>& buffer,
                                          juce::MidiBuffer& )
 {
-    juce::ScopedNoDenormals noDenormals;
+    process ( buffer, false );
+}
 
+void AdvancedMBProcessor::processBlockBypassed ( juce::AudioBuffer<float>& buffer, juce::MidiBuffer& )
+{
+    process ( buffer, true );
+}
+
+void AdvancedMBProcessor::process ( juce::AudioBuffer<float>& buffer, bool bypassed )
+{
+    juce::ScopedNoDenormals noDenormals;
+    pfs::removeInvalidSamples ( buffer );
+
+    // Bypassed audio is delayed by the reported latency and crossfaded, so
+    // switching bypass keeps the track in time and does not click.
+    auto mainBuffer = getBusBuffer ( buffer, true, 0 );
+    hostBypass.process ( mainBuffer, getLatencySamples(), bypassed,
+                         [&] ( juce::AudioBuffer<float>& ) { render ( buffer ); } );
+}
+
+void AdvancedMBProcessor::render ( juce::AudioBuffer<float>& buffer )
+{
     auto totalNumInputChannels  = getTotalNumInputChannels();
     auto totalNumOutputChannels = getTotalNumOutputChannels();
 
@@ -150,19 +170,6 @@ void AdvancedMBProcessor::processBlock ( juce::AudioBuffer<float>& buffer,
 
     // Report latency from the oversampler / linear-phase crossover
     setLatencySamples ( multibandEngine.getLatencySamples() );
-}
-
-void AdvancedMBProcessor::processBlockBypassed ( juce::AudioBuffer<float>& buffer, juce::MidiBuffer& )
-{
-    // Delay the dry signal by the reported latency so toggling bypass keeps
-    // the track time-aligned (JUCE's default bypass would not).
-    auto main = getBusBuffer ( buffer, true, 0 );
-    const int latency = getLatencySamples();
-    for ( int ch = 0; ch < std::min ( main.getNumChannels(), 2 ); ++ch )
-        bypassDelay[(size_t) ch].process ( main.getWritePointer ( ch ), main.getNumSamples(), latency );
-
-    for ( auto i = getTotalNumInputChannels(); i < getTotalNumOutputChannels(); ++i )
-        buffer.clear ( i, 0, buffer.getNumSamples() );
 }
 
 //==============================================================================

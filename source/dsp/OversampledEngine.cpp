@@ -29,6 +29,8 @@ void OversampledEngine::prepare (double sampleRate, int maxBlockSize, int numCha
     }
     maxLatency += oversampler.getMaxLatencySamples();
 
+    fadeStep = (float) (1.0 / (0.005 * std::max (1.0, sampleRate)));
+    finishFade();
     prepared = true;
 }
 
@@ -38,10 +40,62 @@ void OversampledEngine::reset()
         e.reset();
     oversampler.reset();
     scOversampler.reset();
+    finishFade();
+}
+
+void OversampledEngine::finishFade()
+{
+    if (structureOf (pending) != applied)
+        apply (pending);
+
+    fade = Fade::none;
+    fadeGain = 1.0f;
+    fadeHoldSamples = 0;
+    processedSinceReset = false;
+}
+
+OversampledEngine::Structure OversampledEngine::structureOf (const MultibandParameters& params)
+{
+    Structure s;
+    s.oversampleIndex = std::clamp (params.oversampleIndex, 0, kMaxFactorIndex);
+    s.processMode = params.processMode;
+
+    // Only bands that are in use count.
+    for (int r = 0; r < std::clamp (params.numRegions, 0, Constants::kMaxRegions); ++r)
+    {
+        const int slot = params.regionSlotMap[(size_t) r];
+        if (slot < 0 || slot >= Constants::kMaxBands)
+            continue;
+
+        const auto& band = params.bands[(size_t) slot];
+        s.stereoMode[(size_t) slot] = band.stereoMode;
+        if (band.enabled)
+        {
+            s.lookaheadMs = std::max (s.lookaheadMs, band.lookaheadMs);
+            s.audition[(size_t) slot] = band.audition;
+        }
+    }
+    return s;
 }
 
 void OversampledEngine::updateParameters (const MultibandParameters& params)
 {
+    // The band layout was being edited while it was read: pick it up next block.
+    if (! params.regionSnapshotValid)
+        return;
+
+    pending = params;
+
+    if (! processedSinceReset || structureOf (params) == applied)
+        apply (params);
+    else if (fade == Fade::none)
+        fade = Fade::out;
+}
+
+void OversampledEngine::apply (const MultibandParameters& params)
+{
+    applied = structureOf (params);
+
     const int idx = std::clamp (params.oversampleIndex, 0, kMaxFactorIndex);
     if (idx != activeIndex)
     {
@@ -65,12 +119,6 @@ void OversampledEngine::process (juce::AudioBuffer<float>& buffer, const juce::A
     if (! prepared)
         return;
 
-    if (activeIndex == 0)
-    {
-        engines[0].process (buffer, sidechain);
-        return;
-    }
-
     // The oversampling stages were sized for maxBlock samples: hosts may send
     // more, so work in chunks of at most maxBlock.
     const int numSamples = buffer.getNumSamples();
@@ -78,9 +126,17 @@ void OversampledEngine::process (juce::AudioBuffer<float>& buffer, const juce::A
     const int scChannels = (sidechain != nullptr && sidechain->getNumSamples() >= numSamples)
                                ? std::min (sidechain->getNumChannels(), 2) : 0;
 
-    for (int pos = 0; pos < numSamples; pos += maxBlock)
+    if (numChannels <= 0 || numSamples <= 0)
+        return;
+
+    processedSinceReset = true;
+
+    for (int pos = 0; pos < numSamples;)
     {
-        const int n = std::min (maxBlock, numSamples - pos);
+        int n = std::min (maxBlock, numSamples - pos);
+        if (fade == Fade::out)  // end the chunk where the fade-out ends
+            n = std::min (n, std::max (1, (int) std::ceil (fadeGain / fadeStep)));
+
         juce::AudioBuffer<float> io (buffer.getArrayOfWritePointers(), numChannels, pos, n);
 
         if (scChannels > 0)
@@ -92,11 +148,53 @@ void OversampledEngine::process (juce::AudioBuffer<float>& buffer, const juce::A
         {
             processChunk (io, nullptr);
         }
+
+        if (fade != Fade::none)
+            applyFade (io);
+        pos += n;
+    }
+}
+
+void OversampledEngine::applyFade (juce::AudioBuffer<float>& io)
+{
+    for (int i = 0; i < io.getNumSamples(); ++i)
+    {
+        if (fade == Fade::out)
+            fadeGain = std::max (0.0f, fadeGain - fadeStep);
+        else if (fadeHoldSamples > 0)
+            --fadeHoldSamples;
+        else
+            fadeGain = std::min (1.0f, fadeGain + fadeStep);
+
+        for (int ch = 0; ch < io.getNumChannels(); ++ch)
+            io.getWritePointer (ch)[i] *= fadeGain;
+    }
+
+    if (fade == Fade::out && fadeGain <= 0.0f)
+    {
+        const bool restarts = pending.oversampleIndex != applied.oversampleIndex
+                           || (pending.processMode == Constants::LinearPhase) != (applied.processMode == Constants::LinearPhase);
+        apply (pending);
+
+        // Stay silent until the new path delivers audio. If only the lookahead
+        // moved, the jump in delay just has to pass the stages behind it.
+        fadeHoldSamples = restarts ? getLatencySamples() : oversampler.getLatencySamples();
+        fade = Fade::in;
+    }
+    else if (fade == Fade::in && fadeGain >= 1.0f)
+    {
+        fade = Fade::none;
     }
 }
 
 void OversampledEngine::processChunk (juce::AudioBuffer<float>& io, const juce::AudioBuffer<float>* sidechain)
 {
+    if (activeIndex == 0)
+    {
+        engines[0].process (io, sidechain);
+        return;
+    }
+
     auto up = oversampler.upsample (io);
 
     std::array<float*, 2> upPtrs {};
