@@ -18,11 +18,17 @@
  * band into a fixed boost that ignored the threshold. Old states are mapped
  * to the downward processing their author heard (or meant) by making every
  * band range negative.
+ *
+ * Version 3 (Dec 2026): Dynamic Phase became a real dynamic-phase mode (the
+ * crossover's phase shift is only heard where a band changes the gain).
+ * Before that, Dynamic Phase and Minimum Phase were the same plain crossover
+ * sum. Old states that used Dynamic Phase are moved to Minimum Phase, which
+ * is exactly what their author heard.
  */
 namespace StateMigration
 {
     inline const juce::Identifier kVersionProperty { "rangeSemantics" };
-    constexpr int kCurrentVersion = 2;
+    constexpr int kCurrentVersion = 3;
 
     inline void stampCurrentVersion ( juce::ValueTree& state )
     {
@@ -48,6 +54,35 @@ namespace StateMigration
                     const float v = static_cast<float> ( child.getProperty ( "value" ) );
                     child.setProperty ( "value", -std::abs ( v ), nullptr );
                 }
+            }
+        }
+
+        if ( version < 3 )
+        {
+            bool found = false;
+            for ( int i = 0; i < state.getNumChildren(); ++i )
+            {
+                auto child = state.getChild ( i );
+                if ( child.getProperty ( "id" ).toString() == "process_mode" )
+                {
+                    found = true;
+                    if ( static_cast<int> ( child.getProperty ( "value", 0 ) ) == 0 )
+                        child.setProperty ( "value", 2, nullptr ); // Dynamic -> Minimum Phase
+                }
+
+                // Oversampling did nothing before v3; keep old sessions sounding
+                // (and delaying) exactly as they did by loading them at 1x.
+                if ( child.getProperty ( "id" ).toString() == "oversample" )
+                    child.setProperty ( "value", 0, nullptr );
+            }
+
+            if ( ! found )
+            {
+                // Missing means the old default (Dynamic Phase), i.e. what is now Minimum Phase.
+                juce::ValueTree param ( "PARAM" );
+                param.setProperty ( "id", "process_mode", nullptr );
+                param.setProperty ( "value", 2, nullptr );
+                state.appendChild ( param, nullptr );
             }
         }
 

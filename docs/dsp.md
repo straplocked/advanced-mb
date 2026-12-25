@@ -230,8 +230,8 @@ yet processed by `MultibandEngine`:
 
 - `oversample` (the `Oversampler` class exists but is not in the signal path,
   and the engine reports zero latency accordingly)
-- `process_mode`: Dynamic Phase and Minimum Phase are currently the same
-  zero-latency IIR crossover; only Linear Phase differs (see below).
+- `process_mode`: Dynamic Phase and Minimum Phase share the zero-latency IIR
+  crossover but mix differently; Linear Phase uses the FFT crossover (see below).
 
 Lookahead: the audio path is delayed by the largest lookahead of the active
 bands (reported to the host as latency); each band's detector sees the
@@ -276,5 +276,7 @@ Oversampling is applied before the crossover bank and removed after summing, so 
 
 The plugin offers three crossover phase modes selected by the `process_mode` parameter:
 
-- **Dynamic Phase / Minimum Phase:** the phase-compensated IIR crossover described above. Zero latency; the summed bands are an allpass of the input (magnitude-flat). The two modes are currently identical.
+- **Minimum Phase:** the phase-compensated IIR crossover described above. Zero latency; the output is the processed band sum, an allpass of the input (magnitude-flat) when no band changes the gain.
+- **Dynamic Phase:** the same crossover, but the output is `input + (processed sum - unprocessed sum)`: only what the bands change is added to the untouched input. With no gain change the output is the input itself, so the crossover's phase shift is only heard where and while a band is working (FabFilter calls this Dynamic Phase). Mix blends against the input. States saved before this change (state version < 3) are loaded as Minimum Phase, which is what they sounded like.
+- **Oversampling (Off / 2x / 4x):** `OversampledEngine` keeps one `MultibandEngine` per factor, prepared up front, and wraps the active one in the shared linear-phase `pfs::Oversampler` (integer latency, added to the reported latency). Switching factor restarts the selected engine.
 - **Linear Phase:** `LinearPhaseCrossover`, an FFT overlap-save crossover. Each region gets a zero-phase magnitude response built from LR-shaped magnitudes (`|LP| = 1/(1+(f/fc)^p)`, `|HP| = 1-|LP|`, p = slope/6) chained like the IIR cascade, so the regions add up to exactly 1; all kernels share one Blackman window, so the bands sum to a pure delay. Kernel length is 4096 taps at 44.1/48 kHz (8192 at 88.2/96, 16384 at 176.4/192), hop = kernel/4, latency = kernel/2 + hop (3072 samples at 48 kHz), reported to the host. Gaps share one inverse FFT, so the cost is (bands + 1) inverse FFTs per channel per hop. Outputs are keyed by band slot and layout changes are crossfaded over one hop, so the delayed-sum identity holds while editing. Switching to or from Linear Phase changes the latency and restarts the crossover.
