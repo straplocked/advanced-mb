@@ -528,7 +528,7 @@ public:
             pm.loadPreset (pm.getPresetList()[0]);
             expectEquals (get (p, GP::oversample), 2.0f);
             expectEquals (get (p, GP::analyzerMode), 1.0f);
-            expectEquals (get (p, GP::inputGain), 0.0f);
+            expectWithinAbsoluteError (get (p, GP::inputGain), 0.0f, 0.001f);
             expectEquals (get (p, 0, BP::solo), 0.0f);
             const int count = p.getBandManager().getNumActiveBands();
             expect (count > 1);

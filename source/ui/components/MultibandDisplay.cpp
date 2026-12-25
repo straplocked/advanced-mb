@@ -23,7 +23,8 @@ namespace
     constexpr float kEdgeHitDistance = 7.0f;
     constexpr float kDotRadius = 7.0f;
     constexpr float kButtonWidth = 16.0f, kButtonHeight = 14.0f;
-    constexpr float kButtonTop = 4.0f, kEdgeButtonTop = 22.0f;
+    constexpr float kButtonTop = 4.0f;
+    constexpr float kEdgeButtonTop = 42.0f;         // below the label of a threshold at 0 dBFS
     constexpr float kScaleHeight = 16.0f;           // the frequency labels at the bottom
     constexpr juce::uint32 kHoldMs = 400;
 

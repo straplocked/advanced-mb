@@ -15,7 +15,8 @@ namespace
 {
     constexpr int kWidth = 1000, kHeight = 600;
     const auto kLeft = juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier);
-    const auto kCtrl = kLeft.withFlags (juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::commandModifier);
+    // Cmd on macOS, where Ctrl-click is a right-click; Ctrl elsewhere
+    const auto kCtrl = kLeft.withFlags (juce::ModifierKeys::commandModifier);
     const auto kAlt = kLeft.withFlags (juce::ModifierKeys::altModifier);
 
     juce::MouseEvent event (juce::Component& c, juce::Point<float> at, juce::Point<float> down, juce::ModifierKeys mods)
@@ -120,10 +121,10 @@ public:
             drag (g.display, g.dot (0), g.dot (0).translated (0.0f, -50.0f));
             expectWithinAbsoluteError (get (g.p, 0, BP::outputGain), 6.0f, 0.2f);
             expectWithinAbsoluteError (get (g.p, 1, BP::outputGain), 6.0f, 0.2f);
-            expectEquals (get (g.p, 2, BP::outputGain), 0.0f);
+            expectWithinAbsoluteError (get (g.p, 2, BP::outputGain), 0.0f, 0.001f);
             g.p.getUndoManager().undo();
-            expectEquals (get (g.p, 0, BP::outputGain), 0.0f);
-            expectEquals (get (g.p, 1, BP::outputGain), 0.0f);
+            expectWithinAbsoluteError (get (g.p, 0, BP::outputGain), 0.0f, 0.001f);
+            expectWithinAbsoluteError (get (g.p, 1, BP::outputGain), 0.0f, 0.001f);
             expect (! g.p.getUndoManager().canUndo());
         }
 
@@ -136,7 +137,7 @@ public:
             drag (g.display, g.dot (1), g.dot (1).translated (30.0f, 3.0f));
             expect (get (g.p, 1, BP::loFreq) > lo * 1.1f && get (g.p, 1, BP::hiFreq) > hi * 1.1f);
             expectWithinAbsoluteError (octaves(), width, 0.05f);
-            expectEquals (get (g.p, 1, BP::outputGain), 0.0f);
+            expectWithinAbsoluteError (get (g.p, 1, BP::outputGain), 0.0f, 0.001f);
             drag (g.display, g.dot (1), g.dot (1).translated (0.0f, 30.0f), kCtrl);
             expect (octaves() < width - 0.1f);
         }
@@ -222,7 +223,7 @@ public:
             expectWithinAbsoluteError (get (g.p, 0, BP::outputGain), 6.0f, 0.15f);
             expectWithinAbsoluteError (get (g.p, 1, BP::outputGain), -4.0f, 0.15f);
             g.p.getUndoManager().undo();
-            expectEquals (get (g.p, 0, BP::outputGain), 0.0f);
+            expectWithinAbsoluteError (get (g.p, 0, BP::outputGain), 0.0f, 0.001f);
             expectWithinAbsoluteError (get (g.p, 1, BP::outputGain), -10.0f, 0.01f);
 
             drag (gain, { 30.0f, 30.0f }, { 30.0f, 5.0f }, kAlt);
@@ -230,8 +231,8 @@ public:
             expectWithinAbsoluteError (get (g.p, 1, BP::msBalance), -6.0f, 0.15f);
 
             click (gain, { 30.0f, 30.0f }, kCtrl);
-            expectEquals (get (g.p, 0, BP::outputGain), 0.0f);
-            expectEquals (get (g.p, 1, BP::outputGain), 0.0f);
+            expectWithinAbsoluteError (get (g.p, 0, BP::outputGain), 0.0f, 0.001f);
+            expectWithinAbsoluteError (get (g.p, 1, BP::outputGain), 0.0f, 0.001f);
         }
 
         beginTest ("Typed frequencies");

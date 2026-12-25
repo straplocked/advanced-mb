@@ -111,9 +111,9 @@ xdotool key Escape; sleep 0.4
 
 # Hover the shared edge, put a band there, undo, take the two bands apart
 record mb-split 6
-xdotool mousemove 301 200; sleep 0.6; xdotool mousemove 283 66; sleep 0.7; xdotool click 1; sleep 1.3
+xdotool mousemove 301 200; sleep 0.6; xdotool mousemove 283 86; sleep 0.7; xdotool click 1; sleep 1.3
 xdotool key ctrl+z; sleep 0.8
-xdotool mousemove 301 200; sleep 0.4; xdotool mousemove 301 66; sleep 0.5; xdotool click 1; sleep 0.6; park
+xdotool mousemove 301 200; sleep 0.4; xdotool mousemove 301 86; sleep 0.5; xdotool click 1; sleep 0.6; park
 endrec
 xdotool key ctrl+z; sleep 0.4
 
