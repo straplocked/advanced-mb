@@ -90,8 +90,8 @@ AdvancedMBEditor::AdvancedMBEditor ( AdvancedMBProcessor& p )
             if ( const auto* screen = juce::Desktop::getInstance().getDisplays().getDisplayForRect ( getScreenBounds() ) )
             {
                 // Room for the host's window frame
-                width = screen->userArea.getWidth() - 20;
-                height = screen->userArea.getHeight() - 80;
+                width = screen->userBounds.getWidth() - 20;
+                height = screen->userBounds.getHeight() - 80;
             }
         setSize ( juce::jlimit ( Constants::kMinEditorWidth, Constants::kMaxEditorWidth, width ),
                   juce::jlimit ( Constants::kMinEditorHeight, Constants::kMaxEditorHeight, height ) );
