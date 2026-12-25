@@ -43,6 +43,16 @@ namespace ParameterIDs
         const juce::String scExternal = "sc_external";
         const juce::String audition   = "audition";
         const juce::String autoGain  = "auto_gain";
+        const juce::String used      = "used";         // the band exists
+        const juce::String loFreq    = "lo_freq";      // its edges
+        const juce::String hiFreq    = "hi_freq";
+        const juce::String loSlope   = "lo_slope";
+        const juce::String hiSlope   = "hi_slope";
+        const juce::String solo      = "solo";
+        const juce::String mute      = "mute";
+        const juce::String msFocus   = "ms_focus";     // -100 mid only .. 0 both .. +100 side only
+        const juce::String msBalance = "ms_balance";   // dB: < 0 turns the side down, > 0 the mid
+        const juce::String adaptive  = "adaptive";     // program-dependent attack and release
     }
 
     // Per-crossover parameter suffixes
@@ -62,5 +72,10 @@ namespace ParameterIDs
         const juce::String mix          = "mix";
         const juce::String midiLearn    = "midi_learn";
         const juce::String numBands     = "num_bands";
+        const juce::String inputGain    = "input_gain";
+        const juce::String inputPan     = "input_pan";
+        const juce::String outputPan    = "output_pan";
+        const juce::String lookaheadOn  = "lookahead_on";
+        const juce::String bypass       = "bypass";
     }
 }

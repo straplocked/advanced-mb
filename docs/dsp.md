@@ -141,16 +141,10 @@ output = -expansion                             (negative = gain reduction)
 
 The `EnvelopeFollower` smooths the instantaneous gain reduction output from the `GainComputer` using a one-pole filter with separate attack and release coefficients.
 
-### Percentage-Based Controls
+### Adaptive timing
 
-Rather than exposing raw millisecond values, attack and release are controlled as percentages (0-100%). These are mapped to time values via an exponential curve:
-
-```
-Attack:  ms = 0.1 * (200 / 0.1) ^ (pct / 100)     =>  0% -> 0.1 ms,  100% -> 200 ms
-Release: ms = 5.0 * (2000 / 5.0) ^ (pct / 100)     =>  0% -> 5 ms,    100% -> 2000 ms
-```
-
-This exponential mapping provides fine control at fast settings and broad sweeps at slow settings.
+With `adaptive` on, attack and release depend on the signal: short peaks are
+let go quickly, long ones slowly.
 
 ### Frequency-Dependent Scaling
 
@@ -167,7 +161,7 @@ This means:
 - **Mid-frequency bands** (1000 Hz): `freqScale = 1.0x` -- baseline timing.
 - **High-frequency bands** (e.g., 8000 Hz): `freqScale = sqrt(1000/8000) = 0.35x` -- timing is roughly 3 times faster, allowing the compressor to respond to transient detail.
 
-This scaling is applied automatically based on the band's crossover-derived center frequency. The user controls a single percentage knob per band, and the envelope follower adapts its absolute timing to the frequency content of that band.
+This scaling is applied automatically based on the band's crossover-derived center frequency. The user sets one time per band, and the envelope follower adapts its absolute timing to the frequency content of that band.
 
 ### One-Pole Smoothing
 
@@ -223,26 +217,30 @@ The `BandCompressorCore` supports three stereo linking behaviours controlled by 
 | 100%        | **Fully linked.** The maximum of L and R levels is used for both channels. Gain reduction is identical on both channels, preserving the stereo image. |
 | 1-99%       | **Blended.** Each channel's detected level is interpolated towards the max: `linked = independent + linkFactor * (max - independent)`. Partial linking allows some independent dynamics while mostly preserving stereo width. |
 
-## Implementation Status (not yet wired into the engine)
+### Mid or side only, and the balance of the two
 
-The following parameters exist (so sessions and presets keep them) but are not
-yet processed by `MultibandEngine`:
+`ms_focus` (the part of the Stereo Link slider past 100%) fades the gain change
+out of the side (below 0) or out of the mid (above 0); the detector then
+follows the part that is processed. `ms_balance` turns the side (below 0) or
+the mid (above 0) of the band down at its output.
 
-- `oversample` (the `Oversampler` class exists but is not in the signal path,
-  and the engine reports zero latency accordingly)
-- `process_mode`: Dynamic Phase and Minimum Phase share the zero-latency IIR
-  crossover but mix differently; Linear Phase uses the FFT crossover (see below).
+## Lookahead
 
 Lookahead: the audio path is delayed by the largest lookahead of the active
 bands (reported to the host as latency); each band's detector sees the
 undelayed signal delayed by (global - band lookahead). Changing the largest
 lookahead changes the plugin latency.
 
-Stereo mode, sidechain (Band/Free, external) and audition below are
-implemented in `MultibandEngine` (`prepareDetector`, `renderTopology`).
+`lookahead_on` off sets it to 0 for all bands.
+
+## Solo, mute and audition
+
 In Mid/Side mode M and S are always detected independently (stereo link is
 ignored). Audition replaces the output with what the auditioned band's
 detector hears.
+
+Solo silences everything outside the soloed bands, gaps included. Mute silences
+a band. Both fade, so switching does not click.
 
 ## Stereo Modes
 
@@ -262,13 +260,7 @@ When `sc_external` is enabled, the detector uses audio from the plugin's sidecha
 
 ## Oversampling
 
-The `Oversampler` wraps JUCE's `juce::dsp::Oversampling<float>` using polyphase IIR half-band filters. Three factors are available:
-
-| Factor | Internal Sample Rate | Latency    | Use Case                                    |
-|--------|---------------------|------------|----------------------------------------------|
-| 1x     | Base rate           | 0 samples  | Default, lowest CPU                          |
-| 2x     | 2 * base rate       | ~8 samples | Reduced aliasing for aggressive compression  |
-| 4x     | 4 * base rate       | ~16 samples| Maximum quality, highest CPU cost            |
+The engine runs at 1x, 2x or 4x inside the shared linear-phase `pfs::Oversampler`, whose latency is reported to the host.
 
 Oversampling is applied before the crossover bank and removed after summing, so all DSP (crossover filtering + compression) operates at the elevated sample rate. This reduces aliasing artifacts from nonlinear gain changes, particularly at high compression ratios.
 
@@ -277,6 +269,7 @@ Oversampling is applied before the crossover bank and removed after summing, so 
 The plugin offers three crossover phase modes selected by the `process_mode` parameter:
 
 - **Minimum Phase:** the phase-compensated IIR crossover described above. Zero latency; the output is the processed band sum, an allpass of the input (magnitude-flat) when no band changes the gain.
+- **Dynamic Phase with different slopes:** in this mode each band's gain change is applied by a pair of shelves at its edges (`DynamicPhaseEQ`), of order slope / 12. 6 and 18 dB/oct use two shelves of half the gain. `DynamicPhaseEQ::shelfDb` is the curve that the display draws.
 - **Dynamic Phase:** the same crossover, but the output is `input + (processed sum - unprocessed sum)`: only what the bands change is added to the untouched input. With no gain change the output is the input itself, so the crossover's phase shift is only heard where and while a band is working (FabFilter calls this Dynamic Phase). Mix blends against the input. States saved before this change (state version < 3) are loaded as Minimum Phase, which is what they sounded like.
 - **Oversampling (Off / 2x / 4x):** `OversampledEngine` keeps one `MultibandEngine` per factor, prepared up front, and wraps the active one in the shared linear-phase `pfs::Oversampler` (integer latency, added to the reported latency). Switching factor restarts the selected engine.
 - **Linear Phase:** `LinearPhaseCrossover`, an FFT overlap-save crossover. Each region gets a zero-phase magnitude response built from LR-shaped magnitudes (`|LP| = 1/(1+(f/fc)^p)`, `|HP| = 1-|LP|`, p = slope/6) chained like the IIR cascade, so the regions add up to exactly 1; all kernels share one Blackman window, so the bands sum to a pure delay. Kernel length is 4096 taps at 44.1/48 kHz (8192 at 88.2/96, 16384 at 176.4/192), hop = kernel/4, latency = kernel/2 + hop (3072 samples at 48 kHz), reported to the host. Gaps share one inverse FFT, so the cost is (bands + 1) inverse FFTs per channel per hop. Outputs are keyed by band slot and layout changes are crossfaded over one hop, so the delayed-sum identity holds while editing. Switching to or from Linear Phase changes the latency and restarts the crossover.

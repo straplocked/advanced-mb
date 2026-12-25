@@ -11,103 +11,164 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <array>
 #include <atomic>
+#include <functional>
 #include <vector>
 
 /**
- * Manages dynamic band creation/removal with a pool of 6 APVTS parameter slots.
+ * The bands: which of the 6 parameter slots (band0..band5) are in use, and
+ * where their edges are.
  *
- * Active bands are kept ordered by frequency. Each band maps to one of the
- * pre-allocated parameter slots (band0-band5) in the APVTS.  Atomic slot-order
- * and band-count members allow the audio thread to read the current mapping
- * without locks.
+ * All of it lives in parameters (used, lo_freq, hi_freq, lo_slope, hi_slope),
+ * so hosts can automate the edges and undo, presets and sessions cover them.
+ * This class turns those values into an ordered, non-overlapping layout, for
+ * the message thread (getActiveBands) and for the audio thread
+ * (readRegionSnapshot), and edits them.
  *
- * Region model: For N user bands, there are up to 2N+1 regions (user bands +
- * gaps between them). The audio thread reads region data via atomic arrays.
+ * Region model: N bands give up to 2N+1 regions (bands plus the gaps around
+ * them). An edit that takes several parameters is guarded by a sequence
+ * number, so the audio thread never works with half of it.
  */
 class BandManager
 {
 public:
     BandManager() = default;
 
-    /** Store the APVTS pointer and initialise slot order to identity. */
     void init (juce::AudioProcessorValueTreeState& apvts);
 
-    /** Allocate a free slot, reset it to transparent defaults, create a Band
-        centered on clickFreqHz (~2 octaves wide, clamped to gaps), insert in
-        frequency order, recompute regions, and update atomics.
-        @return the allocated slot index, or -1 if no slot is available or
-                the click is inside an existing band. */
-    int addBand (float clickFreqHz);
+    /** How edits reach the parameters. The processor routes them through its
+        undo history; without one they are plain gestures. */
+    std::function<void (juce::RangedAudioParameter&, float normalised)> writeParameter;
+    /** Runs an edit as one undo step (optional). */
+    std::function<void (const std::function<void()>&)> asOneStep;
+    /** Settings for a new band, e.g. the user's default one (optional). */
+    std::function<void (int slot)> onBandAdded;
 
-    /** Remove the band at the given position (index into the frequency-ordered
-        list), free its slot, recompute regions, and update atomics.
-        @return the freed slot index, or -1 on failure. */
+    /** While one of these exists, the audio thread keeps the layout it has. */
+    class ScopedLayoutChange
+    {
+    public:
+        explicit ScopedLayoutChange (BandManager& m) : manager (m)
+        {
+            if (manager.openEdits.fetch_add (1, std::memory_order_acq_rel) == 0)
+                manager.version.fetch_add (1, std::memory_order_acq_rel);
+            std::atomic_thread_fence (std::memory_order_release);
+        }
+        ~ScopedLayoutChange()
+        {
+            if (manager.openEdits.load (std::memory_order_acquire) == 1)
+                manager.version.fetch_add (1, std::memory_order_release);
+            manager.openEdits.fetch_sub (1, std::memory_order_acq_rel);
+        }
+
+    private:
+        BandManager& manager;
+        JUCE_DECLARE_NON_COPYABLE (ScopedLayoutChange)
+    };
+
+    //==========================================================================
+    // Edits (message thread)
+
+    /** Adds a band about 2 octaves wide around a frequency, or as wide as the
+        gap there allows. Returns its slot, or -1 if all are in use or the
+        frequency is inside a band. */
+    int addBand (float freqHz);
+
+    /** Removes the band at a position in the list ordered by frequency.
+        Returns its slot, or -1. */
     int removeBand (int bandPosition);
 
-    /** Atomic read of the number of currently active bands. */
-    int getNumActiveBands() const;
-
-    /** Atomic read of which slot a given frequency-ordered position maps to. */
-    int getSlotForPosition (int position) const;
-
-    /** Direct access to the frequency-ordered band list (message thread only). */
-    const std::vector<Band>& getActiveBands() const;
-
-    /** Direct access to the computed region list (message thread only). */
-    const std::vector<Region>& getRegions() const;
-    int getNumRegions() const;
-
-    // --- Atomic region data for audio thread ---
-
-    /** Consistent snapshot of the region layout for the audio thread
-        (seqlock: retries if the message thread is mid-update, wait-free for
-        the writer). Returns false if no consistent copy could be taken, in
-        which case the caller should keep its previous layout. */
-    bool readRegionSnapshot (int& numRegions,
-                             std::array<int, Constants::kMaxRegions>& slotMap,
-                             std::array<float, Constants::kMaxRegionCrossovers>& freqs) const noexcept;
-
-    int getNumRegionsAtomic() const;
-    int getRegionSlotForPosition (int regionPos) const;
-    float getRegionCrossoverFreq (int index) const;
-
-    /** Serialize the band mapping into a "BandSlotMapping" child of @p state. */
-    void writeToState (juce::ValueTree& state) const;
-
-    /** Deserialize from a "BandSlotMapping" child of @p state. */
-    void readFromState (const juce::ValueTree& state);
-
-    /** Replace the layout with @p n adjacent bands (slots 0..n-1, low to high)
-        split at the given n-1 crossover frequencies. Slot parameters are left
-        untouched (used by factory presets that set them explicitly). */
-    void setAdjacentBands (int n, const float* crossoverFreqs);
-
-    /** Update a band's left or right edge. Called during crossover handle drag.
-        @param bandPosition  the frequency-ordered band index
-        @param isLeftEdge    true to move left edge, false for right edge
-        @param newFreqHz     the new frequency for the edge */
+    /** Moves one edge. If the next band shares it, both move. */
     void setBandEdge (int bandPosition, bool isLeftEdge, float newFreqHz);
 
-private:
-    void recomputeRegions();
-    void resetSlotToDefaults (int slotIndex);
-    int  allocateSlot();
-    void freeSlot (int slotIndex);
-    void updateAtomics();
+    /** Slope index of one edge, for both bands if they share it. */
+    void setEdgeSlope (int bandPosition, bool isLeftEdge, int slopeIndex);
 
+    /** Replaces the layout by n adjacent bands (slots 0..n-1, low to high) with
+        the given n-1 crossovers. */
+    void setAdjacentBands (int n, const float* crossoverFreqs, int slopeIndex = Constants::Slope24);
+
+    /** Moves the bands in slotMask by `octaves` from where they are in `start`
+        (the layout when the drag began). Bands that share an edge with them
+        follow with that edge; others are pushed aside. Stops at the ends of the
+        spectrum. A band that gets close to another one or to an end snaps to it,
+        unless snap is off. */
+    void moveBands (const std::vector<Band>& start, int slotMask, float octaves, bool snap = true);
+
+    /** Puts a new band between two that share an edge. Returns its slot or -1. */
+    int splitEdge (int leftBandPosition);
+
+    /** Leaves a small gap between two bands that share an edge. */
+    void unsnapEdge (int leftBandPosition);
+
+    static bool sharesEdge (const Band& left, const Band& right)
+    {
+        return std::abs (left.rightFreqHz - right.leftFreqHz) < kSharedHz;
+    }
+
+    //==========================================================================
+    // Message thread
+
+    /** The bands ordered by frequency, as the parameters are now. */
+    const std::vector<Band>& getActiveBands() const;
+    const std::vector<Region>& getRegions() const;
+    int getNumRegions() const { return static_cast<int> (getRegions().size()); }
+    int getPositionOfSlot (int slot) const;
+
+    //==========================================================================
+    // Any thread
+
+    int getNumActiveBands() const { return readLayout().numBands; }
+    int getSlotForPosition (int position) const;
+    int getNumRegionsAtomic() const;
+
+    /** The regions for the engine. False while an edit is under way: keep the
+        previous ones then. */
+    bool readRegionSnapshot (int& numRegions,
+                             std::array<int, Constants::kMaxRegions>& slotMap,
+                             std::array<float, Constants::kMaxRegionCrossovers>& freqs,
+                             std::array<int, Constants::kMaxRegionCrossovers>& slopes) const noexcept;
+
+    /** Writes the layout the way versions before 4 stored it, for them to read. */
+    void writeToState (juce::ValueTree& state) const;
+
+private:
+    static constexpr float kSharedHz = 0.5f;
+
+    struct Layout
+    {
+        int numBands = 0;
+        std::array<Band, Constants::kMaxBands> bands {};
+    };
+
+    /** Bands in order and without overlaps, whatever the parameters say (they
+        may be automated one by one). */
+    Layout readLayout() const noexcept;
+    static int makeRegions (const Layout& layout, std::array<Region, Constants::kMaxRegions>& regions,
+                            std::array<int, Constants::kMaxRegionCrossovers>& slopes) noexcept;
+
+    /** An edit: one undo step, invisible to the audio thread until it is done. */
+    void edit (const std::function<void()>& change);
+    void set (int slot, const juce::String& suffix, float value);
+    void setEdges (int slot, float lo, float hi);
+    void writeBandCount();
+    void resetSlotToDefaults (int slotIndex);
+    int findFreeSlot() const;
+    int addBandBetween (float lo, float hi);
+
+    struct SlotParameters
+    {
+        std::atomic<float>* used = nullptr;
+        std::atomic<float>* lo = nullptr;
+        std::atomic<float>* hi = nullptr;
+        std::atomic<float>* loSlope = nullptr;
+        std::atomic<float>* hiSlope = nullptr;
+    };
+    std::array<SlotParameters, Constants::kMaxBands> slots;
     juce::AudioProcessorValueTreeState* apvtsPtr = nullptr;
 
-    std::vector<Band> activeBands;                              // ordered by frequency
-    std::vector<Region> regions;                                // computed from activeBands
-    std::array<bool, Constants::kMaxBands> slotUsed {};         // pool tracking
+    mutable std::vector<Band> activeBands;      // refreshed by the getters
+    mutable std::vector<Region> regions;
 
-    // Atomic data for audio thread — bands
-    std::atomic<int> numActive { 0 };
-    std::array<std::atomic<int>, Constants::kMaxBands> slotOrder;
-
-    // Atomic data for audio thread — regions
-    std::atomic<int> numRegionsAtomic { 0 };
-    std::atomic<unsigned int> regionVersion { 0 };
-    std::array<std::atomic<int>, Constants::kMaxRegions> regionSlotOrder;
-    std::array<std::atomic<float>, Constants::kMaxRegionCrossovers> regionCrossoverFreqs;
+    std::atomic<unsigned int> version { 0 };    // odd while an edit is under way
+    std::atomic<int> openEdits { 0 };
 };

@@ -1,8 +1,8 @@
 # Parameter Reference
 
-Advanced MB exposes approximately 116 automatable parameters organized into three groups: global parameters, per-crossover parameters (5 crossovers), and per-band parameters (6 bands).
+Advanced MB exposes 190 automatable parameters: 12 global ones, 28 for each of the 6 bands, and 10 crossover parameters of older versions. Newer parameters are at the end of the list, so older automation still fits.
 
-## Global Parameters (7)
+## Global Parameters (12)
 
 | Parameter ID      | Display Name      | Type    | Range / Choices                                | Default       | Notes                        |
 |-------------------|-------------------|---------|------------------------------------------------|---------------|------------------------------|
@@ -13,10 +13,15 @@ Advanced MB exposes approximately 116 automatable parameters organized into thre
 | `mix`             | Mix               | Float   | 0.0 .. 200.0 % (step 0.1)                     | 100.0 %       | Dry/wet blend (>100% = over-process) |
 | `num_bands`       | Num Bands         | Int     | 1 .. 6                                         | 1             | Number of active bands       |
 | `midi_learn`      | MIDI Learn        | Bool    | On / Off                                       | Off           | MIDI learn assignment mode   |
+| `input_gain`      | Input Gain        | Float   | -30.0 .. +30.0 dB (step 0.1)                  | 0.0 dB        | Level before the bands; also for the dry part of Mix |
+| `input_pan`       | Input Pan         | Float   | -100 .. +100                                   | 0             | Turns down the left (> 0) or the right (< 0) input |
+| `output_pan`      | Output Pan        | Float   | -100 .. +100                                   | 0             | The same at the output       |
+| `lookahead_on`    | Lookahead Enabled | Bool    | On / Off                                       | On            | Off: no band looks ahead, and that latency goes |
+| `bypass`          | Bypass            | Bool    | On / Off                                       | Off           | The host's bypass; keeps the latency |
 
 ## Per-Crossover Parameters (5 crossovers, 2 params each = 10)
 
-Each crossover is identified by index 0-4. Parameter IDs follow the pattern `xover{i}_{suffix}`.
+Only for sessions and automation of versions before 4. The edges of the bands are in the band parameters now. Each crossover is identified by index 0-4. Parameter IDs follow the pattern `xover{i}_{suffix}`.
 
 | Suffix  | Display Name              | Type    | Range / Choices                                         | Default     | Notes                              |
 |---------|---------------------------|---------|--------------------------------------------------------|-------------|------------------------------------|
@@ -33,7 +38,7 @@ Each crossover is identified by index 0-4. Parameter IDs follow the pattern `xov
 | 4         | 6000 Hz           |
 | 5         | 14000 Hz          |
 
-## Per-Band Parameters (6 bands, 17 params each = 102)
+## Per-Band Parameters (6 bands, 28 params each = 168)
 
 Each band is identified by index 0-5. Parameter IDs follow the pattern `band{i}_{suffix}`.
 
@@ -55,16 +60,27 @@ Each band is identified by index 0-5. Parameter IDs follow the pattern `band{i}_
 | `sc_freq_lo`   | Band {i+1} SC Lo     | Float   | 20.0 .. 20000.0 Hz (step 0.1, skew 0.25) | 20.0 Hz    | Sidechain highpass frequency               |
 | `sc_freq_hi`   | Band {i+1} SC Hi     | Float   | 20.0 .. 20000.0 Hz (step 0.1, skew 0.25) | 20000.0 Hz | Sidechain lowpass frequency                |
 | `sc_external`  | Band {i+1} SC External | Bool  | On / Off                                 | Off         | Use external sidechain input               |
-| `audition`     | Band {i+1} Audition  | Bool    | On / Off                                 | Off         | Solo this band's audio for monitoring      |
+| `audition`     | Band {i+1} Audition  | Bool    | On / Off                                 | Off         | Listen to what triggers this band          |
+| `auto_gain`    | Band {i+1} Auto Gain | Bool    | On / Off                                 | Off         | Automatic make-up gain                     |
+| `used`         | Band {i+1} Used      | Bool    | On / Off                                 | Off         | The band exists                            |
+| `lo_freq`      | Band {i+1} Low Edge  | Float   | 20.0 .. 20000.0 Hz                       | 20 Hz       | Bands that overlap are cut back to each other |
+| `hi_freq`      | Band {i+1} High Edge | Float   | 20.0 .. 20000.0 Hz                       | 20000 Hz    |                                            |
+| `lo_slope`     | Band {i+1} Low Slope | Choice  | 6, 12, 18, 24, 36, 48 dB/oct             | 24 dB/oct   |                                            |
+| `hi_slope`     | Band {i+1} High Slope | Choice | 6, 12, 18, 24, 36, 48 dB/oct             | 24 dB/oct   | An edge that two bands share has one slope  |
+| `solo`         | Band {i+1} Solo      | Bool    | On / Off                                 | Off         | Never part of a preset                     |
+| `mute`         | Band {i+1} Mute      | Bool    | On / Off                                 | Off         | Never part of a preset                     |
+| `ms_focus`     | Band {i+1} Mid/Side Only | Float | -100 .. +100                           | 0           | Towards -100 only the mid is processed, towards +100 only the side. The part of Stereo Link past 100% |
+| `ms_balance`   | Band {i+1} Mid/Side Balance | Float | -30.0 .. +30.0 dB                    | 0.0 dB      | Below 0 the side is turned down, above 0 the mid; -40 dB at the ends |
+| `adaptive`     | Band {i+1} Adaptive Timing | Bool | On / Off                             | Off         | Program-dependent attack and release       |
 
 ## Parameter Count Summary
 
 | Group                     | Count |
 |---------------------------|-------|
-| Global parameters         | 7     |
+| Global parameters         | 12    |
 | Per-crossover (5 x 2)    | 10    |
-| Per-band (6 x 17)        | 102   |
-| **Total**                 | **119** |
+| Per-band (6 x 28)        | 168   |
+| **Total**                 | **190** |
 
 ## Parameter ID Naming Convention
 

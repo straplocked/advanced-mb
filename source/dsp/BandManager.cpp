@@ -6,542 +6,596 @@
 
 #include "BandManager.h"
 #include "../parameters/ParameterIDs.h"
-#include "../utils/MathUtils.h"
 #include <algorithm>
 #include <cmath>
+
+namespace
+{
+    const float kMinWidthFactor = std::exp2 (Constants::kMinBandWidthOctaves);
+    constexpr float kSnapOctaves = 0.06f;
+}
 
 //==============================================================================
 void BandManager::init (juce::AudioProcessorValueTreeState& apvts)
 {
     apvtsPtr = &apvts;
-
-    // Identity mapping for slot order
     for (int i = 0; i < Constants::kMaxBands; ++i)
-        slotOrder[static_cast<size_t> (i)].store (i, std::memory_order_relaxed);
-
-    for (int i = 0; i < Constants::kMaxRegions; ++i)
-        regionSlotOrder[static_cast<size_t> (i)].store (-1, std::memory_order_relaxed);
-
-    for (int i = 0; i < Constants::kMaxRegionCrossovers; ++i)
-        regionCrossoverFreqs[static_cast<size_t> (i)].store (1000.0f, std::memory_order_relaxed);
-
-    numActive.store (0, std::memory_order_relaxed);
-    numRegionsAtomic.store (0, std::memory_order_relaxed);
-
-    slotUsed.fill (false);
-    activeBands.clear();
-    regions.clear();
+    {
+        const auto raw = [&] (const juce::String& suffix) { return apvts.getRawParameterValue (ParameterIDs::bandParam (i, suffix)); };
+        slots[static_cast<size_t> (i)] = { raw (ParameterIDs::Band::used), raw (ParameterIDs::Band::loFreq), raw (ParameterIDs::Band::hiFreq),
+                                           raw (ParameterIDs::Band::loSlope), raw (ParameterIDs::Band::hiSlope) };
+    }
 }
 
 //==============================================================================
-int BandManager::addBand (float clickFreqHz)
+// Reading
+//==============================================================================
+
+BandManager::Layout BandManager::readLayout() const noexcept
 {
+    Layout found;
     if (apvtsPtr == nullptr)
-        return -1;
+        return found;
 
-    if (static_cast<int> (activeBands.size()) >= Constants::kMaxBands)
-        return -1;
-
-    // Reject click inside an existing band
-    for (const auto& band : activeBands)
+    for (int i = 0; i < Constants::kMaxBands; ++i)
     {
-        if (clickFreqHz >= band.leftFreqHz && clickFreqHz <= band.rightFreqHz)
-            return -1;
+        const auto& p = slots[static_cast<size_t> (i)];
+        if (p.used->load (std::memory_order_relaxed) < 0.5f)
+            continue;
+
+        Band band;
+        band.slotIndex = i;
+        band.leftFreqHz = p.lo->load (std::memory_order_relaxed);
+        band.rightFreqHz = p.hi->load (std::memory_order_relaxed);
+        band.leftSlope = static_cast<int> (p.loSlope->load (std::memory_order_relaxed));
+        band.rightSlope = static_cast<int> (p.hiSlope->load (std::memory_order_relaxed));
+        if (band.leftFreqHz > band.rightFreqHz)
+            std::swap (band.leftFreqHz, band.rightFreqHz);
+
+        // Insert in order of frequency
+        int at = found.numBands++;
+        for (; at > 0 && band.leftFreqHz < found.bands[static_cast<size_t> (at - 1)].leftFreqHz; --at)
+            found.bands[static_cast<size_t> (at)] = found.bands[static_cast<size_t> (at - 1)];
+        found.bands[static_cast<size_t> (at)] = band;
     }
 
-    int slot = allocateSlot();
-    if (slot < 0)
-        return -1;
-
-    resetSlotToDefaults (slot);
-
-    // Compute centered band: default 2 octaves wide (F/2 to F*2)
-    float halfWidthOctaves = Constants::kDefaultBandWidthOctaves * 0.5f;
-    float proposedLeft  = clickFreqHz / std::pow (2.0f, halfWidthOctaves);
-    float proposedRight = clickFreqHz * std::pow (2.0f, halfWidthOctaves);
-
-    // Clamp to [20Hz, 20kHz]
-    proposedLeft  = std::max (proposedLeft,  Constants::kMinFrequency);
-    proposedRight = std::min (proposedRight, Constants::kMaxFrequency);
-
-    // Find the gap the click is in and clamp to that gap
-    float gapLeft  = Constants::kMinFrequency;
-    float gapRight = Constants::kMaxFrequency;
-
-    for (const auto& band : activeBands)
+    // Edges automated one by one may cross: the lower band keeps its place, the
+    // next one gives way, and one that has no room left drops out.
+    Layout result;
+    float cursor = Constants::kMinFrequency;
+    for (int i = 0; i < found.numBands; ++i)
     {
-        if (band.rightFreqHz <= clickFreqHz)
-            gapLeft = std::max (gapLeft, band.rightFreqHz);
-        if (band.leftFreqHz >= clickFreqHz)
-            gapRight = std::min (gapRight, band.leftFreqHz);
+        auto band = found.bands[static_cast<size_t> (i)];
+        band.leftFreqHz = std::max (band.leftFreqHz, cursor);
+        band.rightFreqHz = std::min (std::max (band.rightFreqHz, band.leftFreqHz * 1.05f), Constants::kMaxFrequency);
+        if (band.rightFreqHz < band.leftFreqHz * 1.049f)
+            continue;
+        cursor = band.rightFreqHz;
+        result.bands[static_cast<size_t> (result.numBands++)] = band;
+    }
+    return result;
+}
+
+int BandManager::makeRegions (const Layout& layout, std::array<Region, Constants::kMaxRegions>& out,
+                              std::array<int, Constants::kMaxRegionCrossovers>& slopes) noexcept
+{
+    slopes.fill (Constants::Slope24);
+    int n = 0;
+    float cursor = Constants::kMinFrequency;
+    int slopeBefore = Constants::Slope24;       // of the band that ends at the cursor
+
+    const auto add = [&] (Region region, int slopeOnTheLeft)
+    {
+        if (n > 0)
+            slopes[static_cast<size_t> (n - 1)] = slopeOnTheLeft;
+        out[static_cast<size_t> (n++)] = region;
+    };
+
+    for (int i = 0; i < layout.numBands; ++i)
+    {
+        const auto& band = layout.bands[static_cast<size_t> (i)];
+        const bool gap = band.leftFreqHz > cursor + 0.1f;    // no zero-width gaps
+        if (gap)
+            add ({ cursor, band.leftFreqHz, -1 }, slopeBefore);
+        add ({ band.leftFreqHz, band.rightFreqHz, band.slotIndex }, gap ? band.leftSlope : slopeBefore);
+        cursor = band.rightFreqHz;
+        slopeBefore = band.rightSlope;
     }
 
-    proposedLeft  = std::max (proposedLeft,  gapLeft);
-    proposedRight = std::min (proposedRight, gapRight);
-
-    // Enforce minimum width
-    float minWidthFactor = std::pow (2.0f, Constants::kMinBandWidthOctaves);
-    if (proposedRight < proposedLeft * minWidthFactor)
-    {
-        freeSlot (slot);
-        return -1;
-    }
-
-    Band newBand;
-    newBand.slotIndex   = slot;
-    newBand.leftFreqHz  = proposedLeft;
-    newBand.rightFreqHz = proposedRight;
-
-    // Insert in frequency order
-    auto insertIt = std::lower_bound (
-        activeBands.begin(), activeBands.end(), newBand,
-        [] (const Band& a, const Band& b)
-        {
-            return a.leftFreqHz < b.leftFreqHz;
-        });
-
-    activeBands.insert (insertIt, newBand);
-
-    recomputeRegions();
-
-    // Update the APVTS numBands parameter
-    if (auto* param = apvtsPtr->getParameter (ParameterIDs::Global::numBands))
-        param->setValueNotifyingHost (param->convertTo0to1 (static_cast<float> (activeBands.size())));
-
-    updateAtomics();
-
-    return slot;
-}
-
-//==============================================================================
-int BandManager::removeBand (int bandPosition)
-{
-    if (apvtsPtr == nullptr)
-        return -1;
-
-    if (bandPosition < 0 || bandPosition >= static_cast<int> (activeBands.size()))
-        return -1;
-
-    int freedSlot = activeBands[static_cast<size_t> (bandPosition)].slotIndex;
-
-    activeBands.erase (activeBands.begin() + bandPosition);
-    freeSlot (freedSlot);
-
-    recomputeRegions();
-
-    if (auto* param = apvtsPtr->getParameter (ParameterIDs::Global::numBands))
-        param->setValueNotifyingHost (param->convertTo0to1 (static_cast<float> (activeBands.size())));
-
-    updateAtomics();
-
-    return freedSlot;
-}
-
-//==============================================================================
-int BandManager::getNumActiveBands() const
-{
-    return numActive.load (std::memory_order_relaxed);
-}
-
-int BandManager::getSlotForPosition (int position) const
-{
-    if (position < 0 || position >= Constants::kMaxBands)
-        return -1;
-
-    return slotOrder[static_cast<size_t> (position)].load (std::memory_order_relaxed);
+    if (cursor < Constants::kMaxFrequency - 0.1f)
+        add ({ cursor, Constants::kMaxFrequency, -1 }, slopeBefore);
+    return n;
 }
 
 const std::vector<Band>& BandManager::getActiveBands() const
 {
+    const auto layout = readLayout();
+    activeBands.assign (layout.bands.begin(), layout.bands.begin() + layout.numBands);
     return activeBands;
 }
 
 const std::vector<Region>& BandManager::getRegions() const
 {
+    std::array<Region, Constants::kMaxRegions> list;
+    std::array<int, Constants::kMaxRegionCrossovers> slopes {};
+    const int n = makeRegions (readLayout(), list, slopes);
+    regions.assign (list.begin(), list.begin() + n);
     return regions;
 }
 
-int BandManager::getNumRegions() const
+int BandManager::getPositionOfSlot (int slot) const
 {
-    return static_cast<int> (regions.size());
+    const auto layout = readLayout();
+    for (int i = 0; i < layout.numBands; ++i)
+        if (layout.bands[static_cast<size_t> (i)].slotIndex == slot)
+            return i;
+    return -1;
 }
 
-//==============================================================================
-// Atomic region data for audio thread
-//==============================================================================
+int BandManager::getSlotForPosition (int position) const
+{
+    const auto layout = readLayout();
+    return position >= 0 && position < layout.numBands ? layout.bands[static_cast<size_t> (position)].slotIndex : -1;
+}
 
 int BandManager::getNumRegionsAtomic() const
 {
-    return numRegionsAtomic.load (std::memory_order_acquire);
+    std::array<Region, Constants::kMaxRegions> list;
+    std::array<int, Constants::kMaxRegionCrossovers> slopes {};
+    return makeRegions (readLayout(), list, slopes);
 }
 
-int BandManager::getRegionSlotForPosition (int regionPos) const
+bool BandManager::readRegionSnapshot (int& numRegions,
+                                      std::array<int, Constants::kMaxRegions>& slotMap,
+                                      std::array<float, Constants::kMaxRegionCrossovers>& freqs,
+                                      std::array<int, Constants::kMaxRegionCrossovers>& slopes) const noexcept
 {
-    if (regionPos < 0 || regionPos >= Constants::kMaxRegions)
-        return -1;
+    const auto before = version.load (std::memory_order_acquire);
+    if ((before & 1u) != 0u)
+        return false;
 
-    return regionSlotOrder[static_cast<size_t> (regionPos)].load (std::memory_order_relaxed);
-}
+    const auto layout = readLayout();
+    std::atomic_thread_fence (std::memory_order_acquire);
+    if (version.load (std::memory_order_relaxed) != before)
+        return false;
 
-float BandManager::getRegionCrossoverFreq (int index) const
-{
-    if (index < 0 || index >= Constants::kMaxRegionCrossovers)
-        return 1000.0f;
-
-    return regionCrossoverFreqs[static_cast<size_t> (index)].load (std::memory_order_relaxed);
+    std::array<Region, Constants::kMaxRegions> list;
+    numRegions = makeRegions (layout, list, slopes);
+    for (int i = 0; i < Constants::kMaxRegions; ++i)
+        slotMap[static_cast<size_t> (i)] = i < numRegions ? list[static_cast<size_t> (i)].slotIndex : -1;
+    for (int i = 0; i < Constants::kMaxRegionCrossovers; ++i)
+        freqs[static_cast<size_t> (i)] = i < numRegions - 1 ? list[static_cast<size_t> (i)].rightFreqHz : 1000.0f;
+    return true;
 }
 
 //==============================================================================
-void BandManager::setBandEdge (int bandPosition, bool isLeftEdge, float newFreqHz)
+// Editing
+//==============================================================================
+
+void BandManager::edit (const std::function<void()>& change)
 {
-    if (bandPosition < 0 || bandPosition >= static_cast<int> (activeBands.size()))
+    const auto guarded = [&]
+    {
+        const ScopedLayoutChange lock (*this);
+        change();
+    };
+    if (asOneStep)
+        asOneStep (guarded);
+    else
+        guarded();
+}
+
+void BandManager::set (int slot, const juce::String& suffix, float value)
+{
+    auto* param = apvtsPtr->getParameter (ParameterIDs::bandParam (slot, suffix));
+    if (param == nullptr)
         return;
 
-    newFreqHz = std::clamp (newFreqHz, Constants::kMinFrequency, Constants::kMaxFrequency);
+    const float normalised = param->convertTo0to1 (value);
+    if (param->getValue() == normalised)
+        return;
 
-    auto& band = activeBands[static_cast<size_t> (bandPosition)];
-    const float minWidthFactor = std::pow (2.0f, Constants::kMinBandWidthOctaves);
-
-    if (isLeftEdge)
-    {
-        // Check if this left edge is shared with the previous band's right edge
-        bool shared = (bandPosition > 0) &&
-            std::abs (band.leftFreqHz - activeBands[static_cast<size_t> (bandPosition - 1)].rightFreqHz) < 0.5f;
-
-        if (shared)
-        {
-            // Shared boundary: move both edges together, clamped by both bands' min widths
-            auto& prevBand = activeBands[static_cast<size_t> (bandPosition - 1)];
-
-            float minPos = prevBand.leftFreqHz * minWidthFactor;
-            float maxPos = band.rightFreqHz / minWidthFactor;
-
-            // Also can't go past the band before prev or after current
-            if (bandPosition > 1)
-                minPos = std::max (minPos, activeBands[static_cast<size_t> (bandPosition - 2)].rightFreqHz);
-
-            newFreqHz = std::clamp (newFreqHz, minPos, maxPos);
-            prevBand.rightFreqHz = newFreqHz;
-            band.leftFreqHz = newFreqHz;
-        }
-        else
-        {
-            float minLeft = Constants::kMinFrequency;
-            if (bandPosition > 0)
-                minLeft = activeBands[static_cast<size_t> (bandPosition - 1)].rightFreqHz;
-
-            float maxLeft = band.rightFreqHz / minWidthFactor;
-            newFreqHz = std::clamp (newFreqHz, minLeft, maxLeft);
-            band.leftFreqHz = newFreqHz;
-        }
-    }
+    if (writeParameter)
+        writeParameter (*param, normalised);
     else
     {
-        // Check if this right edge is shared with the next band's left edge
-        bool shared = (bandPosition + 1 < static_cast<int> (activeBands.size())) &&
-            std::abs (band.rightFreqHz - activeBands[static_cast<size_t> (bandPosition + 1)].leftFreqHz) < 0.5f;
+        param->beginChangeGesture();
+        param->setValueNotifyingHost (normalised);
+        param->endChangeGesture();
+    }
+}
 
+void BandManager::setEdges (int slot, float lo, float hi)
+{
+    set (slot, ParameterIDs::Band::loFreq, lo);
+    set (slot, ParameterIDs::Band::hiFreq, hi);
+}
+
+void BandManager::writeBandCount()
+{
+    if (auto* param = apvtsPtr->getParameter (ParameterIDs::Global::numBands))
+    {
+        const float normalised = param->convertTo0to1 (static_cast<float> (getNumActiveBands()));
+        if (writeParameter)
+            writeParameter (*param, normalised);
+        else
+            param->setValueNotifyingHost (normalised);
+    }
+}
+
+int BandManager::findFreeSlot() const
+{
+    for (int i = 0; i < Constants::kMaxBands; ++i)
+        if (slots[static_cast<size_t> (i)].used->load() < 0.5f)
+            return i;
+    return -1;
+}
+
+int BandManager::addBandBetween (float lo, float hi)
+{
+    const int slot = findFreeSlot();
+    if (slot < 0 || hi < lo * kMinWidthFactor * 0.999f)
+        return -1;
+
+    edit ([&]
+    {
+        resetSlotToDefaults (slot);
+        setEdges (slot, lo, hi);
+        set (slot, ParameterIDs::Band::loSlope, Constants::Slope24);
+        set (slot, ParameterIDs::Band::hiSlope, Constants::Slope24);
+        set (slot, ParameterIDs::Band::used, 1.0f);
+        if (onBandAdded)
+            onBandAdded (slot);
+        writeBandCount();
+    });
+    return slot;
+}
+
+int BandManager::addBand (float freqHz)
+{
+    if (apvtsPtr == nullptr)
+        return -1;
+
+    const float halfWidth = std::exp2 (Constants::kDefaultBandWidthOctaves * 0.5f);
+    float lo = std::max (freqHz / halfWidth, Constants::kMinFrequency);
+    float hi = std::min (freqHz * halfWidth, Constants::kMaxFrequency);
+
+    const auto bands = getActiveBands();
+    for (const auto& band : bands)
+    {
+        if (freqHz >= band.leftFreqHz && freqHz <= band.rightFreqHz)
+            return -1;
+        if (band.rightFreqHz <= freqHz)
+            lo = std::max (lo, band.rightFreqHz);
+        else
+            hi = std::min (hi, band.leftFreqHz);
+    }
+    return addBandBetween (lo, hi);
+}
+
+int BandManager::removeBand (int bandPosition)
+{
+    const int slot = apvtsPtr != nullptr ? getSlotForPosition (bandPosition) : -1;
+    if (slot >= 0)
+        edit ([&]
+        {
+            set (slot, ParameterIDs::Band::used, 0.0f);
+            // A band that is gone must not keep the others silent
+            set (slot, ParameterIDs::Band::solo, 0.0f);
+            set (slot, ParameterIDs::Band::audition, 0.0f);
+            writeBandCount();
+        });
+    return slot;
+}
+
+int BandManager::splitEdge (int leftBandPosition)
+{
+    const auto bands = getActiveBands();
+    if (leftBandPosition < 0 || leftBandPosition + 1 >= static_cast<int> (bands.size()) || findFreeSlot() < 0)
+        return -1;
+
+    const auto& left = bands[static_cast<size_t> (leftBandPosition)];
+    const auto& right = bands[static_cast<size_t> (leftBandPosition + 1)];
+    if (! sharesEdge (left, right))
+        return -1;
+
+    // The new band takes a third of the narrower neighbour's width on each side
+    const float width = std::log2 (std::min (left.rightFreqHz / left.leftFreqHz, right.rightFreqHz / right.leftFreqHz)) / 3.0f;
+    if (2.0f * width < Constants::kMinBandWidthOctaves)
+        return -1;
+    const float lo = left.rightFreqHz * std::exp2 (-width), hi = left.rightFreqHz * std::exp2 (width);
+
+    int slot = -1;
+    edit ([&]
+    {
+        set (left.slotIndex, ParameterIDs::Band::hiFreq, lo);
+        set (right.slotIndex, ParameterIDs::Band::loFreq, hi);
+        slot = addBandBetween (lo, hi);
+        set (slot, ParameterIDs::Band::loSlope, static_cast<float> (left.rightSlope));
+        set (slot, ParameterIDs::Band::hiSlope, static_cast<float> (left.rightSlope));
+    });
+    return slot;
+}
+
+void BandManager::unsnapEdge (int leftBandPosition)
+{
+    const auto bands = getActiveBands();
+    if (leftBandPosition < 0 || leftBandPosition + 1 >= static_cast<int> (bands.size()))
+        return;
+
+    const auto& left = bands[static_cast<size_t> (leftBandPosition)];
+    const auto& right = bands[static_cast<size_t> (leftBandPosition + 1)];
+    if (! sharesEdge (left, right))
+        return;
+
+    const auto room = [] (const Band& b) { return std::max (0.0f, std::log2 (b.rightFreqHz / b.leftFreqHz) - Constants::kMinBandWidthOctaves); };
+    edit ([&]
+    {
+        set (left.slotIndex, ParameterIDs::Band::hiFreq, left.rightFreqHz * std::exp2 (-std::min (0.1f, room (left))));
+        set (right.slotIndex, ParameterIDs::Band::loFreq, right.leftFreqHz * std::exp2 (std::min (0.1f, room (right))));
+    });
+}
+
+void BandManager::setBandEdge (int bandPosition, bool isLeftEdge, float newFreqHz)
+{
+    const auto bands = getActiveBands();
+    const int count = static_cast<int> (bands.size());
+    if (bandPosition < 0 || bandPosition >= count)
+        return;
+
+    // The pair of bands around this edge; either may be missing
+    const int rightPos = isLeftEdge ? bandPosition : bandPosition + 1;
+    const int leftPos = rightPos - 1;
+    const auto& band = bands[static_cast<size_t> (bandPosition)];
+    const bool shared = leftPos >= 0 && rightPos < count
+                        && sharesEdge (bands[static_cast<size_t> (leftPos)], bands[static_cast<size_t> (rightPos)]);
+
+    float lowest = Constants::kMinFrequency, highest = Constants::kMaxFrequency;
+    if (shared || ! isLeftEdge)
+        lowest = bands[static_cast<size_t> (leftPos)].leftFreqHz * kMinWidthFactor;
+    else if (leftPos >= 0)
+        lowest = bands[static_cast<size_t> (leftPos)].rightFreqHz;
+    if (shared || isLeftEdge)
+        highest = bands[static_cast<size_t> (rightPos)].rightFreqHz / kMinWidthFactor;
+    else if (rightPos < count)
+        highest = bands[static_cast<size_t> (rightPos)].leftFreqHz;
+    if (lowest > highest)
+        return;
+    const float freq = std::clamp (newFreqHz, lowest, highest);
+
+    edit ([&]
+    {
         if (shared)
         {
-            // Shared boundary: move both edges together
-            auto& nextBand = activeBands[static_cast<size_t> (bandPosition + 1)];
-
-            float minPos = band.leftFreqHz * minWidthFactor;
-            float maxPos = nextBand.rightFreqHz / minWidthFactor;
-
-            // Also can't go past the band after next
-            if (bandPosition + 2 < static_cast<int> (activeBands.size()))
-                maxPos = std::min (maxPos, activeBands[static_cast<size_t> (bandPosition + 2)].leftFreqHz);
-
-            newFreqHz = std::clamp (newFreqHz, minPos, maxPos);
-            band.rightFreqHz = newFreqHz;
-            nextBand.leftFreqHz = newFreqHz;
+            set (bands[static_cast<size_t> (leftPos)].slotIndex, ParameterIDs::Band::hiFreq, freq);
+            set (bands[static_cast<size_t> (rightPos)].slotIndex, ParameterIDs::Band::loFreq, freq);
+            return;
         }
-        else
+        set (band.slotIndex, isLeftEdge ? ParameterIDs::Band::loFreq : ParameterIDs::Band::hiFreq, freq);
+
+        // Two bands that now meet share one slope as well
+        if (leftPos >= 0 && rightPos < count && freq == (isLeftEdge ? lowest : highest))
         {
-            float maxRight = Constants::kMaxFrequency;
-            if (bandPosition + 1 < static_cast<int> (activeBands.size()))
-                maxRight = activeBands[static_cast<size_t> (bandPosition + 1)].leftFreqHz;
-
-            float minRight = band.leftFreqHz * minWidthFactor;
-            newFreqHz = std::clamp (newFreqHz, minRight, maxRight);
-            band.rightFreqHz = newFreqHz;
+            const auto& other = bands[static_cast<size_t> (isLeftEdge ? leftPos : rightPos)];
+            set (band.slotIndex, isLeftEdge ? ParameterIDs::Band::loSlope : ParameterIDs::Band::hiSlope,
+                 static_cast<float> (isLeftEdge ? other.rightSlope : other.leftSlope));
         }
-    }
+    });
+}
 
-    recomputeRegions();
-    updateAtomics();
+void BandManager::setEdgeSlope (int bandPosition, bool isLeftEdge, int slopeIndex)
+{
+    const auto bands = getActiveBands();
+    const int count = static_cast<int> (bands.size());
+    if (bandPosition < 0 || bandPosition >= count)
+        return;
+
+    const auto slope = static_cast<float> (std::clamp (slopeIndex, 0, Constants::NumSlopes - 1));
+    const int other = isLeftEdge ? bandPosition - 1 : bandPosition + 1;
+    const auto& band = bands[static_cast<size_t> (bandPosition)];
+    edit ([&]
+    {
+        set (band.slotIndex, isLeftEdge ? ParameterIDs::Band::loSlope : ParameterIDs::Band::hiSlope, slope);
+        if (other >= 0 && other < count)
+        {
+            const auto& neighbour = bands[static_cast<size_t> (other)];
+            if (isLeftEdge ? sharesEdge (neighbour, band) : sharesEdge (band, neighbour))
+                set (neighbour.slotIndex, isLeftEdge ? ParameterIDs::Band::hiSlope : ParameterIDs::Band::loSlope, slope);
+        }
+    });
+}
+
+void BandManager::setAdjacentBands (int n, const float* crossoverFreqs, int slopeIndex)
+{
+    if (apvtsPtr == nullptr)
+        return;
+
+    n = std::clamp (n, 0, Constants::kMaxBands);
+    edit ([&]
+    {
+        float left = Constants::kMinFrequency;
+        for (int i = 0; i < Constants::kMaxBands; ++i)
+        {
+            set (i, ParameterIDs::Band::used, i < n ? 1.0f : 0.0f);
+            if (i >= n)
+                continue;
+            const float right = i == n - 1 ? Constants::kMaxFrequency : std::clamp (crossoverFreqs[i], left, Constants::kMaxFrequency);
+            setEdges (i, left, right);
+            set (i, ParameterIDs::Band::loSlope, static_cast<float> (slopeIndex));
+            set (i, ParameterIDs::Band::hiSlope, static_cast<float> (slopeIndex));
+            left = right;
+        }
+        writeBandCount();
+    });
 }
 
 //==============================================================================
-void BandManager::setAdjacentBands (int n, const float* crossoverFreqs)
+void BandManager::moveBands (const std::vector<Band>& start, int slotMask, float octaves, bool snap)
 {
-    n = std::clamp (n, 0, Constants::kMaxBands);
+    // In octaves above 20 Hz
+    struct Span { double lo, hi; bool moved; };
+    const double top = std::log2 (static_cast<double> (Constants::kMaxFrequency) / Constants::kMinFrequency);
+    const double minWidth = Constants::kMinBandWidthOctaves;
+    const auto toOctaves = [] (float hz) { return std::log2 (static_cast<double> (hz) / Constants::kMinFrequency); };
 
-    activeBands.clear();
-    slotUsed.fill (false);
-
-    float left = Constants::kMinFrequency;
-    for (int i = 0; i < n; ++i)
+    std::vector<Span> spans;
+    std::vector<bool> joined;       // [i]: band i shares its lower edge with band i-1
+    for (size_t i = 0; i < start.size(); ++i)
     {
-        float right = (i == n - 1) ? Constants::kMaxFrequency
-                                   : std::clamp (crossoverFreqs[i], left, Constants::kMaxFrequency);
-        Band band;
-        band.slotIndex = i;
-        band.leftFreqHz = left;
-        band.rightFreqHz = right;
-        activeBands.push_back (band);
-        slotUsed[static_cast<size_t> (i)] = true;
-        left = right;
+        spans.push_back ({ toOctaves (start[i].leftFreqHz), toOctaves (start[i].rightFreqHz), (slotMask >> start[i].slotIndex & 1) != 0 });
+        joined.push_back (i > 0 && sharesEdge (start[i - 1], start[i]));
+    }
+    const size_t n = spans.size();
+    if (std::none_of (spans.begin(), spans.end(), [] (const Span& s) { return s.moved; }))
+        return;
+
+    // The layout after a move by d, or false if there is no room for it
+    const auto place = [&] (double d, std::vector<Span>& out)
+    {
+        out = spans;
+        for (auto& s : out)
+            if (s.moved)
+            {
+                s.lo += d;
+                s.hi += d;
+                if (s.lo < -1.0e-9 || s.hi > top + 1.0e-9)
+                    return false;
+            }
+
+        // Neighbours that share an edge follow with it, down to the minimum
+        // width; the others are pushed aside. First upwards, then downwards.
+        for (size_t i = 1; i < n; ++i)
+            if (! out[i].moved)
+            {
+                const double overlap = out[i - 1].hi - out[i].lo;
+                if (joined[i])
+                {
+                    out[i].lo = out[i - 1].hi;
+                    out[i].hi = std::max (out[i].hi, out[i].lo + minWidth);
+                }
+                else if (overlap > 0.0)
+                {
+                    out[i].lo += overlap;
+                    out[i].hi += overlap;
+                }
+            }
+        for (size_t i = n - 1; i-- > 0;)
+            if (! out[i].moved)
+            {
+                const double overlap = out[i].hi - out[i + 1].lo;
+                if (joined[i + 1])
+                {
+                    out[i].hi = out[i + 1].lo;
+                    out[i].lo = std::min (out[i].lo, out[i].hi - minWidth);
+                }
+                else if (overlap > 0.0)
+                {
+                    out[i].lo -= overlap;
+                    out[i].hi -= overlap;
+                }
+            }
+
+        for (size_t i = 0; i < n; ++i)
+            if (out[i].lo < -1.0e-9 || out[i].hi > top + 1.0e-9 || out[i].hi - out[i].lo < minWidth * 0.2
+                || (i > 0 && out[i].lo < out[i - 1].hi - 1.0e-9))
+                return false;
+        return true;
+    };
+
+    std::vector<Span> result, attempt;
+    double distance = octaves;
+    if (! place (distance, result))
+    {
+        double possible = 0.0, impossible = distance;
+        for (int i = 0; i < 20; ++i)
+        {
+            const double middle = 0.5 * (possible + impossible);
+            (place (middle, attempt) ? possible : impossible) = middle;
+        }
+        distance = possible;
+        if (! place (distance, result))
+            return;
     }
 
-    recomputeRegions();
+    if (snap && octaves != 0.0f)
+    {
+        // The closest edge that is not joined yet decides
+        double best = kSnapOctaves;
+        const auto consider = [&] (double gap) { if (std::abs (gap) < std::abs (best) && std::abs (gap) > 1.0e-9) best = gap; };
+        for (size_t i = 0; i < n; ++i)
+        {
+            if (! result[i].moved)
+                continue;
+            if (i == 0)
+                consider (-result[i].lo);
+            else if (! result[i - 1].moved && ! joined[i])
+                consider (result[i - 1].hi - result[i].lo);
+            if (i + 1 == n)
+                consider (top - result[i].hi);
+            else if (! result[i + 1].moved && ! joined[i + 1])
+                consider (result[i + 1].lo - result[i].hi);
+        }
+        if (best != kSnapOctaves && place (distance + best, attempt))
+            result = attempt;
+    }
 
-    if (apvtsPtr != nullptr)
-        if (auto* param = apvtsPtr->getParameter (ParameterIDs::Global::numBands))
-            param->setValueNotifyingHost (param->convertTo0to1 (static_cast<float> (activeBands.size())));
-
-    updateAtomics();
+    const auto toHz = [top] (double oct)
+    {
+        return oct < 1.0e-6 ? Constants::kMinFrequency : oct > top - 1.0e-6 ? Constants::kMaxFrequency
+                            : static_cast<float> (Constants::kMinFrequency * std::exp2 (oct));
+    };
+    edit ([&]
+    {
+        for (size_t i = 0; i < n; ++i)
+        {
+            setEdges (start[i].slotIndex, toHz (result[i].lo), toHz (result[i].hi));
+            if (i > 0 && ! joined[i] && std::abs (result[i].lo - result[i - 1].hi) < 1.0e-6)
+                set (start[i].slotIndex, ParameterIDs::Band::loSlope, static_cast<float> (start[i - 1].rightSlope));
+            else
+                set (start[i].slotIndex, ParameterIDs::Band::loSlope, static_cast<float> (start[i].leftSlope));
+        }
+    });
 }
 
 //==============================================================================
 void BandManager::writeToState (juce::ValueTree& state) const
 {
-    // Remove any existing mapping
-    auto existing = state.getChildWithName ("BandSlotMapping");
+    const auto existing = state.getChildWithName ("BandSlotMapping");
     if (existing.isValid())
         state.removeChild (existing, nullptr);
 
     juce::ValueTree mapping ("BandSlotMapping");
-
-    for (int i = 0; i < static_cast<int> (activeBands.size()); ++i)
+    const auto layout = readLayout();
+    for (int i = 0; i < layout.numBands; ++i)
     {
-        juce::ValueTree bandEntry ("Band");
-        bandEntry.setProperty ("position",  i,                          nullptr);
-        bandEntry.setProperty ("slot",      activeBands[static_cast<size_t> (i)].slotIndex,    nullptr);
-        bandEntry.setProperty ("leftFreq",  activeBands[static_cast<size_t> (i)].leftFreqHz,   nullptr);
-        bandEntry.setProperty ("rightFreq", activeBands[static_cast<size_t> (i)].rightFreqHz,  nullptr);
-        mapping.addChild (bandEntry, -1, nullptr);
+        const auto& band = layout.bands[static_cast<size_t> (i)];
+        juce::ValueTree entry ("Band");
+        entry.setProperty ("position",  i,                nullptr);
+        entry.setProperty ("slot",      band.slotIndex,   nullptr);
+        entry.setProperty ("leftFreq",  band.leftFreqHz,  nullptr);
+        entry.setProperty ("rightFreq", band.rightFreqHz, nullptr);
+        mapping.appendChild (entry, nullptr);
     }
-
-    state.addChild (mapping, -1, nullptr);
-}
-
-//==============================================================================
-void BandManager::readFromState (const juce::ValueTree& state)
-{
-    auto mapping = state.getChildWithName ("BandSlotMapping");
-    if (! mapping.isValid())
-        return;
-
-    activeBands.clear();
-    slotUsed.fill (false);
-
-    for (int i = 0; i < mapping.getNumChildren(); ++i)
-    {
-        auto bandEntry = mapping.getChild (i);
-        if (! bandEntry.isValid())
-            continue;
-
-        Band band;
-        band.slotIndex   = static_cast<int> (bandEntry.getProperty ("slot",      -1));
-        band.leftFreqHz  = static_cast<float> (bandEntry.getProperty ("leftFreq",  Constants::kMinFrequency));
-        band.rightFreqHz = static_cast<float> (bandEntry.getProperty ("rightFreq", Constants::kMaxFrequency));
-
-        if (band.isValid())
-        {
-            activeBands.push_back (band);
-            slotUsed[static_cast<size_t> (band.slotIndex)] = true;
-        }
-    }
-
-    // Keep ordered by frequency (should already be, but be safe)
-    std::sort (activeBands.begin(), activeBands.end(),
-               [] (const Band& a, const Band& b)
-               { return a.leftFreqHz < b.leftFreqHz; });
-
-    recomputeRegions();
-    updateAtomics();
-}
-
-//==============================================================================
-void BandManager::recomputeRegions()
-{
-    regions.clear();
-
-    const int n = static_cast<int> (activeBands.size());
-
-    if (n == 0)
-    {
-        // No bands: single gap region spanning entire spectrum
-        Region gap;
-        gap.leftFreqHz  = Constants::kMinFrequency;
-        gap.rightFreqHz = Constants::kMaxFrequency;
-        gap.slotIndex   = -1;
-        regions.push_back (gap);
-        return;
-    }
-
-    // Build regions: [gap?] [band, gap?]... in frequency order
-    float cursor = Constants::kMinFrequency;
-
-    for (int i = 0; i < n; ++i)
-    {
-        const auto& band = activeBands[static_cast<size_t> (i)];
-
-        // Gap before this band (if any)
-        if (band.leftFreqHz > cursor + 0.1f) // avoid zero-width gaps
-        {
-            Region gap;
-            gap.leftFreqHz  = cursor;
-            gap.rightFreqHz = band.leftFreqHz;
-            gap.slotIndex   = -1;
-            regions.push_back (gap);
-        }
-
-        // The band itself
-        Region userRegion;
-        userRegion.leftFreqHz  = band.leftFreqHz;
-        userRegion.rightFreqHz = band.rightFreqHz;
-        userRegion.slotIndex   = band.slotIndex;
-        regions.push_back (userRegion);
-
-        cursor = band.rightFreqHz;
-    }
-
-    // Gap after last band (if any)
-    if (cursor < Constants::kMaxFrequency - 0.1f)
-    {
-        Region gap;
-        gap.leftFreqHz  = cursor;
-        gap.rightFreqHz = Constants::kMaxFrequency;
-        gap.slotIndex   = -1;
-        regions.push_back (gap);
-    }
+    state.appendChild (mapping, nullptr);
 }
 
 //==============================================================================
 void BandManager::resetSlotToDefaults (int slotIndex)
 {
-    if (apvtsPtr == nullptr)
-        return;
-
-    auto setFloat = [&] (const juce::String& suffix, float value)
-    {
-        auto paramID = ParameterIDs::bandParam (slotIndex, suffix);
-        if (auto* param = apvtsPtr->getParameter (paramID))
-            param->setValueNotifyingHost (param->convertTo0to1 (value));
-    };
-
-    auto setBool = [&] (const juce::String& suffix, bool value)
-    {
-        auto paramID = ParameterIDs::bandParam (slotIndex, suffix);
-        if (auto* param = apvtsPtr->getParameter (paramID))
-            param->setValueNotifyingHost (value ? 1.0f : 0.0f);
-    };
-
     // New bands start (nearly) transparent but ready to work: threshold at
     // 0 dBFS, a real ratio and a downward range. Dragging the threshold line
     // down into the band's level is then all it takes to hear compression.
-    // (They used to start at ratio 1:1 and range 0 dB, so the threshold did
-    // nothing until two other controls had been changed first.)
-    setFloat (ParameterIDs::Band::threshold,  0.0f);
-    setFloat (ParameterIDs::Band::ratio,      Constants::kDefaultRatio);
-    setFloat (ParameterIDs::Band::range,      Constants::kDefaultRange);
-    setFloat (ParameterIDs::Band::attack,     Constants::kDefaultAttackMs);
-    setFloat (ParameterIDs::Band::release,    Constants::kDefaultReleaseMs);
-    setFloat (ParameterIDs::Band::outputGain, 0.0f);
-    setFloat (ParameterIDs::Band::knee,       Constants::kDefaultKnee);
-    setFloat (ParameterIDs::Band::lookahead,  0.0f);
-    setFloat (ParameterIDs::Band::stereoLink, Constants::kDefaultStereoLink);
-
-    setBool (ParameterIDs::Band::enabled,  true);
-    setBool (ParameterIDs::Band::audition, false);
-}
-
-//==============================================================================
-int BandManager::allocateSlot()
-{
-    for (int i = 0; i < Constants::kMaxBands; ++i)
-    {
-        if (! slotUsed[static_cast<size_t> (i)])
-        {
-            slotUsed[static_cast<size_t> (i)] = true;
-            return i;
-        }
-    }
-
-    return -1;
-}
-
-void BandManager::freeSlot (int slotIndex)
-{
-    if (slotIndex >= 0 && slotIndex < Constants::kMaxBands)
-        slotUsed[static_cast<size_t> (slotIndex)] = false;
-}
-
-//==============================================================================
-bool BandManager::readRegionSnapshot (int& numRegions,
-                                      std::array<int, Constants::kMaxRegions>& slotMap,
-                                      std::array<float, Constants::kMaxRegionCrossovers>& freqs) const noexcept
-{
-    for (int attempt = 0; attempt < 8; ++attempt)
-    {
-        const auto v1 = regionVersion.load (std::memory_order_acquire);
-        if ((v1 & 1u) != 0u)
-            continue; // writer active
-
-        numRegions = numRegionsAtomic.load (std::memory_order_relaxed);
-        for (size_t i = 0; i < slotMap.size(); ++i)
-            slotMap[i] = regionSlotOrder[i].load (std::memory_order_relaxed);
-        for (size_t i = 0; i < freqs.size(); ++i)
-            freqs[i] = regionCrossoverFreqs[i].load (std::memory_order_relaxed);
-
-        std::atomic_thread_fence (std::memory_order_acquire);
-        if (regionVersion.load (std::memory_order_relaxed) == v1)
-            return true;
-    }
-    return false;
-}
-
-void BandManager::updateAtomics()
-{
-    // Seqlock write side: odd version while the region data is inconsistent.
-    regionVersion.fetch_add (1, std::memory_order_acq_rel);
-    std::atomic_thread_fence (std::memory_order_release);
-
-    const int n = static_cast<int> (activeBands.size());
-
-    // Update band slot order
-    for (int i = 0; i < n; ++i)
-        slotOrder[static_cast<size_t> (i)].store (
-            activeBands[static_cast<size_t> (i)].slotIndex, std::memory_order_relaxed);
-
-    for (int i = n; i < Constants::kMaxBands; ++i)
-        slotOrder[static_cast<size_t> (i)].store (-1, std::memory_order_relaxed);
-
-    numActive.store (n, std::memory_order_release);
-
-    // Update region atomics
-    const int numR = static_cast<int> (regions.size());
-
-    for (int i = 0; i < numR; ++i)
-        regionSlotOrder[static_cast<size_t> (i)].store (
-            regions[static_cast<size_t> (i)].slotIndex, std::memory_order_relaxed);
-
-    for (int i = numR; i < Constants::kMaxRegions; ++i)
-        regionSlotOrder[static_cast<size_t> (i)].store (-1, std::memory_order_relaxed);
-
-    // Region crossover frequencies (boundaries between adjacent regions)
-    int numRC = numR - 1;
-    for (int i = 0; i < numRC; ++i)
-        regionCrossoverFreqs[static_cast<size_t> (i)].store (
-            regions[static_cast<size_t> (i)].rightFreqHz, std::memory_order_relaxed);
-
-    for (int i = numRC; i < Constants::kMaxRegionCrossovers; ++i)
-        regionCrossoverFreqs[static_cast<size_t> (i)].store (1000.0f, std::memory_order_relaxed);
-
-    numRegionsAtomic.store (numR, std::memory_order_release);
-
-    regionVersion.fetch_add (1, std::memory_order_release);
+    using namespace ParameterIDs::Band;
+    const std::pair<juce::String, float> values[] = {
+        { enabled, 1.0f },     { mode, 0.0f },       { threshold, 0.0f },
+        { range, Constants::kDefaultRange },         { ratio, Constants::kDefaultRatio },
+        { attack, Constants::kDefaultAttackMs },     { release, Constants::kDefaultReleaseMs },
+        { adaptive, 1.0f },    { outputGain, 0.0f }, { msBalance, 0.0f },
+        { knee, Constants::kDefaultKnee },           { lookahead, 0.0f },
+        { stereoLink, Constants::kDefaultStereoLink }, { stereoMode, 0.0f }, { msFocus, 0.0f },
+        { scMode, 0.0f },      { scExternal, 0.0f }, { scFreqLo, Constants::kDefaultSCFreqLo }, { scFreqHi, Constants::kDefaultSCFreqHi },
+        { audition, 0.0f },    { solo, 0.0f },       { mute, 0.0f },         { autoGain, 0.0f }
+    };
+    for (const auto& [suffix, value] : values)
+        set (slotIndex, suffix, value);
 }
