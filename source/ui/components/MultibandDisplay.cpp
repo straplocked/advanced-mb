@@ -248,12 +248,13 @@ void MultibandDisplay::updateSpectrum()
         if ( sr <= 0.0 )
             return;
 
-        const float binWidth = static_cast<float> ( sr / static_cast<double> ( fft.getFFTSize() ) );
-        pfs::SpectrumVisualiser::resampleBins ( buf.getReadPointer(), fft.getNumBins(), binWidth,
+        const int fftSize = FFTProcessor::getFFTSize ( buf.getReadPointer() );
+        const float binWidth = static_cast<float> ( sr / static_cast<double> ( fftSize ) );
+        pfs::SpectrumVisualiser::resampleBins ( buf.getReadPointer(), fftSize / 2 + 1, binWidth,
                                                 spectrumFrequencies, Constants::kAnalyzerMinDB,
                                                 spectrumScratch );
         vis.pushFrame ( spectrumScratch.data(), static_cast<int> ( spectrumScratch.size() ) );
-        vis.pushRawBins ( buf.getReadPointer(), fft.getNumBins(), binWidth );
+        vis.pushRawBins ( buf.getReadPointer(), fftSize / 2 + 1, binWidth );
     };
 
     const int mode = processor->getParameterAttachment().getAnalyzerMode();

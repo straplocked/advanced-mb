@@ -19,7 +19,7 @@ AdvancedMBProcessor::AdvancedMBProcessor()
                        .withInput  ( "Input",    juce::AudioChannelSet::stereo(), true )
                        .withOutput ( "Output",   juce::AudioChannelSet::stereo(), true )
                        .withInput  ( "Sidechain", juce::AudioChannelSet::stereo(), false ) ),
-      apvts ( *this, &undoManager, "AdvancedMBState", ParameterLayout::createLayout() ),
+      apvts ( *this, nullptr, "AdvancedMBState", ParameterLayout::createLayout() ),
       presetManager ( apvts ),
       midiLearnManager ( apvts )
 {
@@ -28,6 +28,20 @@ AdvancedMBProcessor::AdvancedMBProcessor()
     bandManager.init ( apvts );
     paramAttachment.setBandManager ( &bandManager );
     presetManager.setBandManager ( &bandManager );
+    presetManager.applyUserDefault();
+
+    parameterUndo = std::make_unique<ParameterUndo> ( *this, undoManager );
+    parameterUndo->aroundApply = [this] ( const std::function<void()>& change )
+    {
+        const BandManager::ScopedLayoutChange lock ( bandManager );
+        change();
+    };
+    const auto asOneStep = [this] ( const std::function<void()>& change ) { parameterUndo->performAsOneStep ( change ); };
+    presetManager.setUndoableChangeHandler ( asOneStep );
+    bandManager.asOneStep = asOneStep;
+    bandManager.writeParameter = [this] ( juce::RangedAudioParameter& param, float value ) { parameterUndo->write ( param, value ); };
+    bandManager.onBandAdded = [this] ( int slot ) { presetManager.applyBandPreset ( slot, PresetManager::kDefaultBandPreset ); };
+
     trackLink.setChangeHandler ( [this] { sessionStateChanged(); } );
 }
 
@@ -47,6 +61,7 @@ void AdvancedMBProcessor::prepareToPlay ( double sampleRate, int samplesPerBlock
     setLatencySamples ( multibandEngine.getLatencySamples() );
     fftProcessorPre.prepare ( sampleRate, samplesPerBlock );
     fftProcessorPost.prepare ( sampleRate, samplesPerBlock );
+    fftProcessorSidechain.prepare ( sampleRate, samplesPerBlock );
     levelMeterData.prepare ( sampleRate );
     trackLink.prepare ( sampleRate );
 
@@ -59,6 +74,7 @@ void AdvancedMBProcessor::releaseResources()
     multibandEngine.reset();
     fftProcessorPre.reset();
     fftProcessorPost.reset();
+    fftProcessorSidechain.reset();
     levelMeterData.reset();
 }
 
@@ -111,7 +127,7 @@ void AdvancedMBProcessor::process ( juce::AudioBuffer<float>& buffer, const juce
     // Bypassed audio is delayed by the reported latency and crossfaded, so
     // switching bypass keeps the track in time and does not click.
     auto mainBuffer = getBusBuffer ( buffer, true, 0 );
-    hostBypass.process ( mainBuffer, getLatencySamples(), bypassed,
+    hostBypass.process ( mainBuffer, getLatencySamples(), bypassed || paramAttachment.isBypassed(),
                          [&] ( juce::AudioBuffer<float>& ) { render ( buffer, midiMessages ); } );
 
     // After the bypass: other tracks see what actually leaves this one
@@ -145,6 +161,10 @@ void AdvancedMBProcessor::render ( juce::AudioBuffer<float>& buffer, const juce:
     // otherwise be mixed into the displayed spectrum.
     auto mainBuffer = getBusBuffer ( buffer, true, 0 );
 
+    const int order = view.resolution.load ( std::memory_order_relaxed );
+    for ( auto* fft : { &fftProcessorPre, &fftProcessorPost, &fftProcessorSidechain } )
+        fft->setOrder ( order );
+
     // Push pre-compression spectrum data
     if ( analyzerPre && isEditorOpen() )
         fftProcessorPre.pushSamples ( mainBuffer, mainBuffer.getNumSamples() );
@@ -160,14 +180,16 @@ void AdvancedMBProcessor::render ( juce::AudioBuffer<float>& buffer, const juce:
     {
         sidechainBuffer = getBusBuffer ( buffer, true, 1 );
         sidechain = &sidechainBuffer;
+        if ( view.showSidechain.load ( std::memory_order_relaxed ) && isEditorOpen() )
+            fftProcessorSidechain.pushSamples ( sidechainBuffer, sidechainBuffer.getNumSamples() );
     }
     multibandEngine.process ( mainBuffer, sidechain );
 
     // Push per-band gain reduction to meter data using slot mapping
-    for ( int pos = 0; pos < params.numBands; ++pos )
+    for ( int pos = 0; pos < Constants::kMaxBands; ++pos )
     {
-        int slot = params.slotOrder[pos];
-        levelMeterData.pushBandGainReduction ( pos, multibandEngine.getBandGainReduction ( slot ) );
+        const int slot = params.slotOrder[pos];
+        levelMeterData.pushBandGainReduction ( pos, slot >= 0 ? multibandEngine.getBandGainReduction ( slot ) : 0.0f );
     }
 
     // Push output metering
@@ -194,6 +216,26 @@ void AdvancedMBProcessor::getStateInformation ( juce::MemoryBlock& destData )
     bandManager.writeToState ( state );
     midiLearnManager.saveToState ( state );
     state.appendChild ( trackLink.toValueTree(), nullptr );
+
+    juce::ValueTree viewTree ( "View" );
+    viewTree.setProperty ( "width", view.width.load(), nullptr );
+    viewTree.setProperty ( "height", view.height.load(), nullptr );
+    viewTree.setProperty ( "displayRange", view.displayRange.load(), nullptr );
+    viewTree.setProperty ( "resolution", view.resolution.load(), nullptr );
+    viewTree.setProperty ( "speed", view.speed.load(), nullptr );
+    viewTree.setProperty ( "tilt", view.tilt.load(), nullptr );
+    viewTree.setProperty ( "showSidechain", view.showSidechain.load(), nullptr );
+    state.appendChild ( viewTree, nullptr );
+
+    {
+        const juce::ScopedLock lock ( slotLock );
+        juce::ValueTree slots ( "ABState" );
+        slots.setProperty ( "current", activeSlotIsA ? "A" : "B", nullptr );
+        if ( otherSlot.isValid() )
+            slots.appendChild ( otherSlot.createCopy(), nullptr );
+        state.appendChild ( slots, nullptr );
+    }
+
     std::unique_ptr<juce::XmlElement> xml ( state.createXml() );
     copyXmlToBinary ( *xml, destData );
 }
@@ -201,21 +243,50 @@ void AdvancedMBProcessor::getStateInformation ( juce::MemoryBlock& destData )
 void AdvancedMBProcessor::setStateInformation ( const void* data, int sizeInBytes )
 {
     std::unique_ptr<juce::XmlElement> xml ( getXmlFromBinary ( data, sizeInBytes ) );
+    if ( xml == nullptr || ! xml->hasTagName ( apvts.state.getType() ) )
+        return;
 
-    if ( xml != nullptr && xml->hasTagName ( apvts.state.getType() ) )
+    auto state = juce::ValueTree::fromXml ( *xml );
+    midiLearnManager.loadFromState ( state );
+
+    // Name and priority on the track link (absent in older sessions)
+    trackLink.fromValueTree ( state.getChildWithName ( pfs::TrackLink::stateType ) );
+
+    if ( const auto viewTree = state.getChildWithName ( "View" ); viewTree.isValid() )
     {
-        auto state = juce::ValueTree::fromXml ( *xml );
-        StateMigration::migrate ( state );
-        bandManager.readFromState ( state );
-        midiLearnManager.loadFromState ( state );
+        view.width = viewTree.getProperty ( "width", 0 );
+        view.height = viewTree.getProperty ( "height", 0 );
+        view.displayRange = juce::jlimit ( 0, 30, static_cast<int> ( viewTree.getProperty ( "displayRange", 0 ) ) );
+        view.resolution = juce::jlimit ( FFTProcessor::kMinOrder, FFTProcessor::kMaxOrder,
+                                         static_cast<int> ( viewTree.getProperty ( "resolution", FFTProcessor::kDefaultOrder ) ) );
+        view.speed = juce::jlimit ( 0, 2, static_cast<int> ( viewTree.getProperty ( "speed", 1 ) ) );
+        view.tilt = juce::jlimit ( 0.0f, 6.0f, static_cast<float> ( viewTree.getProperty ( "tilt", 0.0f ) ) );
+        view.showSidechain = viewTree.getProperty ( "showSidechain", false );
+    }
 
-        // Name and priority on the track link (absent in older sessions)
-        auto linkTree = state.getChildWithName ( pfs::TrackLink::stateType );
-        trackLink.fromValueTree ( linkTree );
-        if ( linkTree.isValid() )
-            state.removeChild ( linkTree, nullptr );
+    {
+        const juce::ScopedLock lock ( slotLock );
+        const auto slots = state.getChildWithName ( "ABState" );
+        activeSlotIsA = slots.getProperty ( "current", "A" ).toString() != "B";
+        otherSlot = slots.getChild ( 0 ).createCopy();
+    }
+
+    replaceParameters ( state );
+}
+
+/** Takes over the parameters of a saved state, and nothing else from it. */
+void AdvancedMBProcessor::replaceParameters ( juce::ValueTree state )
+{
+    StateMigration::migrate ( state );
+    for ( int i = state.getNumChildren(); --i >= 0; )
+        if ( ! state.getChild ( i ).hasType ( "PARAM" ) )
+            state.removeChild ( i, nullptr );
+
+    {
+        const BandManager::ScopedLayoutChange lock ( bandManager );
         apvts.replaceState ( state );
     }
+    undoManager.clearUndoHistory();
 }
 
 //==============================================================================
@@ -250,44 +321,27 @@ float AdvancedMBProcessor::getBandDetectorLevel ( int bandIndex ) const
 // A/B state comparison
 //==============================================================================
 
-void AdvancedMBProcessor::copyToA()
-{
-    stateSlotA.reset();
-    getStateInformation ( stateSlotA );
-}
-
-void AdvancedMBProcessor::copyToB()
-{
-    stateSlotB.reset();
-    getStateInformation ( stateSlotB );
-}
-
 void AdvancedMBProcessor::swapAB()
 {
-    // The live state always belongs to the active slot. Store it there, switch
-    // slots and load the other one. The first switch seeds the other slot
-    // with a copy of the current settings (Pro-MB behaviour), so A/B starts
-    // out identical and diverges as the user edits.
-    auto& active = activeSlotIsA ? stateSlotA : stateSlotB;
-    auto& other  = activeSlotIsA ? stateSlotB : stateSlotA;
-
-    active.reset();
-    getStateInformation ( active );
-
-    if ( other.getSize() == 0 )
-        other = active;
-    else
+    // The first switch seeds the other slot with a copy of the current settings
+    // (Pro-MB behaviour), so A/B starts out identical and diverges as the user
+    // edits. Mappings, track name and view belong to the instance, not a slot.
+    const auto current = apvts.copyState();
+    juce::ValueTree next;
     {
-        // A and B are two sounds: the controller mappings and the track stay as they are
-        const auto linkTree = trackLink.toValueTree();
-        juce::ValueTree mappings ( "Mappings" );
-        midiLearnManager.saveToState ( mappings );
-        setStateInformation ( other.getData(), static_cast<int> ( other.getSize() ) );
-        midiLearnManager.loadFromState ( mappings );
-        trackLink.fromValueTree ( linkTree );
+        const juce::ScopedLock lock ( slotLock );
+        next = otherSlot;
+        otherSlot = current;
+        activeSlotIsA = ! activeSlotIsA;
     }
+    if ( next.isValid() )
+        replaceParameters ( next.createCopy() );
+}
 
-    activeSlotIsA = ! activeSlotIsA;
+void AdvancedMBProcessor::copyToOtherSlot()
+{
+    const juce::ScopedLock lock ( slotLock );
+    otherSlot = apvts.copyState();
 }
 
 //==============================================================================
@@ -297,11 +351,7 @@ void AdvancedMBProcessor::swapAB()
 void AdvancedMBProcessor::setBandParameter ( int slot, const juce::String& suffix, float value )
 {
     if ( auto* param = apvts.getParameter ( ParameterIDs::bandParam ( slot, suffix ) ) )
-    {
-        param->beginChangeGesture();
-        param->setValueNotifyingHost ( param->convertTo0to1 ( value ) );
-        param->endChangeGesture();
-    }
+        parameterUndo->write ( *param, param->convertTo0to1 ( value ) );
 }
 
 int AdvancedMBProcessor::addClashBand ( const pfs::link::CutRequest& cut )
@@ -324,26 +374,29 @@ int AdvancedMBProcessor::addClashBand ( const pfs::link::CutRequest& cut )
         break;
     }
 
-    // A reused slot keeps some settings of the band that had it before
-    setBandParameter ( slot, ParameterIDs::Band::mode, 0.0f );
-    setBandParameter ( slot, ParameterIDs::Band::autoGain, 0.0f );
-    setBandParameter ( slot, ParameterIDs::Band::scExternal, 0.0f );
+    // The user's own default band may be anything
+    for ( const auto& suffix : { ParameterIDs::Band::mode, ParameterIDs::Band::autoGain, ParameterIDs::Band::scExternal,
+                                 ParameterIDs::Band::scMode, ParameterIDs::Band::msFocus, ParameterIDs::Band::msBalance } )
+        setBandParameter ( slot, suffix, 0.0f );
     return slot;
 }
 
 int AdvancedMBProcessor::addCut ( const pfs::link::CutRequest& cut )
 {
+    parameterUndo->beginStep();
     const int slot = addClashBand ( cut );
     if ( slot >= 0 )
     {
         setBandParameter ( slot, ParameterIDs::Band::range, 0.0f );
         setBandParameter ( slot, ParameterIDs::Band::outputGain, cut.gainDb );
     }
+    parameterUndo->endStep();
     return slot;
 }
 
 int AdvancedMBProcessor::addDuck ( const pfs::link::CutRequest& cut, float keyLevelDb )
 {
+    parameterUndo->beginStep();
     const int slot = addClashBand ( cut );
     if ( slot >= 0 )
     {
@@ -354,6 +407,7 @@ int AdvancedMBProcessor::addDuck ( const pfs::link::CutRequest& cut, float keyLe
         setBandParameter ( slot, ParameterIDs::Band::threshold,
                            juce::jlimit ( Constants::kMinThreshold, Constants::kMaxThreshold, keyLevelDb - 10.0f ) );
     }
+    parameterUndo->endStep();
     return slot;
 }
 

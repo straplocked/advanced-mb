@@ -16,6 +16,7 @@ void EnvelopeFollower::prepare(double sampleRate)
 void EnvelopeFollower::reset()
 {
     currentGR = 0.0f;
+    sustainedGR = 0.0f;
 }
 
 void EnvelopeFollower::setAttackMs(float ms)
@@ -53,6 +54,12 @@ void EnvelopeFollower::updateCoefficients()
 
     attackCoeff  = std::exp(-1.0f / (static_cast<float>(currentSampleRate) * attackTimeSec));
     releaseCoeff = std::exp(-1.0f / (static_cast<float>(currentSampleRate) * releaseTimeSec));
+
+    const auto coeffFor = [this] (float seconds) { return std::exp(-1.0f / (static_cast<float>(currentSampleRate) * seconds)); };
+    fastAttackCoeff = coeffFor(attackTimeSec * 0.4f);
+    fastReleaseCoeff = coeffFor(releaseTimeSec / 3.0f);
+    slowReleaseCoeff = coeffFor(releaseTimeSec * 2.0f);
+    sustainCoeff = coeffFor(0.2f);
 }
 
 float EnvelopeFollower::processSample(float targetGR)
@@ -61,7 +68,24 @@ float EnvelopeFollower::processSample(float targetGR)
     // "Attack" is the move that follows a rising input level: the gain goes
     // down for compressors (downward and upward) and up for expanders.
     const bool movingUp = targetGR > currentGR;
-    const float coeff = (movingUp == attackIsUpward) ? attackCoeff : releaseCoeff;
+    const bool attacking = movingUp == attackIsUpward;
+    float coeff = attacking ? attackCoeff : releaseCoeff;
+
+    if (adaptive)
+    {
+        sustainedGR = sustainCoeff * sustainedGR + (1.0f - sustainCoeff) * currentGR;
+        if (attacking)
+        {
+            const float distance = std::min(std::abs(targetGR - currentGR) / 12.0f, 1.0f);
+            coeff = attackCoeff + distance * (fastAttackCoeff - attackCoeff);
+        }
+        else
+        {
+            const float now = std::max(std::abs(currentGR), 1.0e-3f);
+            const float steady = std::min(std::abs(sustainedGR) / now, 1.0f);
+            coeff = fastReleaseCoeff + steady * (slowReleaseCoeff - fastReleaseCoeff);
+        }
+    }
 
     currentGR = coeff * currentGR + (1.0f - coeff) * targetGR;
     return currentGR;

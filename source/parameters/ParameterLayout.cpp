@@ -7,6 +7,18 @@
 #include "ParameterLayout.h"
 #include "ParameterIDs.h"
 #include "../utils/Constants.h"
+#include <cmath>
+
+namespace
+{
+    /** Log-scaled frequency. Both ends are exact, so a band can sit right at the edge. */
+    juce::NormalisableRange<float> frequencyRange()
+    {
+        return { Constants::kMinFrequency, Constants::kMaxFrequency,
+                 [] (float lo, float hi, float n) { return n <= 0.0f ? lo : n >= 1.0f ? hi : (float) (lo * std::pow ((double) hi / lo, (double) n)); },
+                 [] (float lo, float hi, float v) { return (float) (std::log ((double) v / lo) / std::log ((double) hi / lo)); } };
+    }
+}
 
 juce::AudioProcessorValueTreeState::ParameterLayout ParameterLayout::createLayout()
 {
@@ -168,6 +180,39 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterLayout::createLayou
         params.push_back(std::make_unique<juce::AudioParameterBool>(
             ParameterIDs::bandParam(i, ParameterIDs::Band::autoGain),
             prefix + "Auto Gain", false));
+    }
+
+    // Later additions go to the end, so hosts that count parameters keep their automation
+    const auto add = [&params] (auto parameter) { params.push_back(std::move(parameter)); };
+    using Float = juce::AudioParameterFloat;
+    using Bool = juce::AudioParameterBool;
+    using Choice = juce::AudioParameterChoice;
+    using Range = juce::NormalisableRange<float>;
+
+    add(std::make_unique<Float>(ParameterIDs::Global::inputGain, "Input Gain",
+                                Range(Constants::kMinGlobalOutput, Constants::kMaxGlobalOutput, 0.1f), 0.0f));
+    add(std::make_unique<Float>(ParameterIDs::Global::inputPan, "Input Pan", Range(-100.0f, 100.0f, 0.1f), 0.0f));
+    add(std::make_unique<Float>(ParameterIDs::Global::outputPan, "Output Pan", Range(-100.0f, 100.0f, 0.1f), 0.0f));
+    add(std::make_unique<Bool>(ParameterIDs::Global::lookaheadOn, "Lookahead Enabled", true));
+    add(std::make_unique<Bool>(ParameterIDs::Global::bypass, "Bypass", false));
+
+    const juce::StringArray slopes {"6 dB/oct", "12 dB/oct", "18 dB/oct", "24 dB/oct", "36 dB/oct", "48 dB/oct"};
+    for (int i = 0; i < Constants::kMaxBands; ++i)
+    {
+        const juce::String prefix = "Band " + juce::String(i + 1) + " ";
+        const auto id = [i] (const juce::String& suffix) { return ParameterIDs::bandParam(i, suffix); };
+
+        add(std::make_unique<Bool>(id(ParameterIDs::Band::used), prefix + "Used", false));
+        add(std::make_unique<Float>(id(ParameterIDs::Band::loFreq), prefix + "Low Edge", frequencyRange(), Constants::kMinFrequency));
+        add(std::make_unique<Float>(id(ParameterIDs::Band::hiFreq), prefix + "High Edge", frequencyRange(), Constants::kMaxFrequency));
+        add(std::make_unique<Choice>(id(ParameterIDs::Band::loSlope), prefix + "Low Slope", slopes, 3));
+        add(std::make_unique<Choice>(id(ParameterIDs::Band::hiSlope), prefix + "High Slope", slopes, 3));
+        add(std::make_unique<Bool>(id(ParameterIDs::Band::solo), prefix + "Solo", false));
+        add(std::make_unique<Bool>(id(ParameterIDs::Band::mute), prefix + "Mute", false));
+        add(std::make_unique<Float>(id(ParameterIDs::Band::msFocus), prefix + "Mid/Side Only", Range(-100.0f, 100.0f, 0.1f), 0.0f));
+        add(std::make_unique<Float>(id(ParameterIDs::Band::msBalance), prefix + "Mid/Side Balance",
+                                    Range(-Constants::kMaxMsBalance, Constants::kMaxMsBalance, 0.1f), 0.0f));
+        add(std::make_unique<Bool>(id(ParameterIDs::Band::adaptive), prefix + "Adaptive Timing", false));
     }
 
     return { params.begin(), params.end() };

@@ -86,14 +86,15 @@ void LinearPhaseCrossover::reset()
 }
 
 void LinearPhaseCrossover::configure (int newNumRegions, const std::array<int, Constants::kMaxRegions>& newMap,
-                                      const float* newFreqs, int slopeIndex) noexcept
+                                      const float* newFreqs, const int* newSlopes) noexcept
 {
     newNumRegions = std::clamp (newNumRegions, 0, Constants::kMaxRegions);
-    bool changed = newNumRegions != numRegions || slopeIndex != slope;
+    bool changed = newNumRegions != numRegions;
     for (int r = 0; r < newNumRegions && ! changed; ++r)
         changed = newMap[(size_t) r] != slotMap[(size_t) r];
     for (int i = 0; i + 1 < newNumRegions && ! changed; ++i)
-        changed = std::abs (newFreqs[i] - freqs[(size_t) i]) > 1.0e-4f * std::max (1.0f, freqs[(size_t) i]);
+        changed = newSlopes[i] != slopes[(size_t) i]
+                  || std::abs (newFreqs[i] - freqs[(size_t) i]) > 1.0e-4f * std::max (1.0f, freqs[(size_t) i]);
 
     if (! changed)
         return;
@@ -101,8 +102,10 @@ void LinearPhaseCrossover::configure (int newNumRegions, const std::array<int, C
     numRegions = newNumRegions;
     slotMap = newMap;
     for (int i = 0; i < Constants::kMaxRegionCrossovers; ++i)
+    {
         freqs[(size_t) i] = newFreqs[i];
-    slope = std::clamp (slopeIndex, 0, 5);
+        slopes[(size_t) i] = newSlopes[i];
+    }
     layoutDirty = true;
 }
 
@@ -120,7 +123,6 @@ void LinearPhaseCrossover::rebuildKernels() noexcept
 
     const int nBins = fftSize / 2 + 1;
     static constexpr double exponents[] = { 1.0, 2.0, 3.0, 4.0, 6.0, 8.0 };
-    const double e = exponents[std::clamp (slope, 0, 5)];
     const int regions = std::max (numRegions, 1);
 
     // Chain the LR-shaped magnitudes like the IIR cascade:
@@ -140,6 +142,7 @@ void LinearPhaseCrossover::rebuildKernels() noexcept
         if (r < regions - 1)
         {
             const double fc = std::max (1.0, (double) freqs[(size_t) r]);
+            const double e = exponents[std::clamp (slopes[(size_t) r], 0, 5)];
             for (int bin = 0; bin < nBins; ++bin)
             {
                 const double f = (double) bin * sampleRate / (double) fftSize;

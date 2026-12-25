@@ -16,6 +16,8 @@ struct Band
     int slotIndex = -1;          // Which APVTS parameter slot (0-5) this band uses
     float leftFreqHz  = Constants::kMinFrequency;
     float rightFreqHz = Constants::kMaxFrequency;
+    int leftSlope  = Constants::Slope24;    // slope index of each edge
+    int rightSlope = Constants::Slope24;
 
     bool isValid() const { return slotIndex >= 0 && slotIndex < Constants::kMaxBands; }
 };

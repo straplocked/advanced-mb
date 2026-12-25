@@ -7,6 +7,7 @@ add_executable(AdvancedMBTests
     ProcessorTests.cpp
     ConformanceTests.cpp
     OversamplingTests.cpp
+    FeatureTests.cpp
 )
 
 target_include_directories(AdvancedMBTests PRIVATE

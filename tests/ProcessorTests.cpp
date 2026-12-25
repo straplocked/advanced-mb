@@ -271,9 +271,10 @@ public:
                 int n = 0;
                 std::array<int, Constants::kMaxRegions> map {};
                 std::array<float, Constants::kMaxRegionCrossovers> f {};
+                std::array<int, Constants::kMaxRegionCrossovers> slopes {};
                 while (! stop.load())
                 {
-                    if (! bm.readRegionSnapshot (n, map, f))
+                    if (! bm.readRegionSnapshot (n, map, f, slopes))
                         continue;
                     ++valid;
                     bool ok = n >= 0 && n <= Constants::kMaxRegions;

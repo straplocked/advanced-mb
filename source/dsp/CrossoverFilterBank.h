@@ -19,11 +19,11 @@ public:
 
     void setNumBands(int n);
 
-    /** Set band count, crossover frequencies and slope in one go. When the band
+    /** Set band count, crossover frequencies and slopes in one go. When the band
         count changes, filter/allpass states are carried over for crossovers
         whose frequency is unchanged so the untouched parts of the spectrum stay
         continuous (no reset click). Allocation free. */
-    void configure(int newNumBands, const float* frequencies, int slopeIndex) noexcept;
+    void configure(int newNumBands, const float* frequencies, const int* slopes) noexcept;
     void setCrossoverFrequency(int index, float hz);
     void setCrossoverSlope(int index, int slopeIndex);
 
@@ -39,6 +39,7 @@ public:
 
     int getNumBands() const { return numBands; }
     float getCrossoverFrequency(int index) const;
+    int getCrossoverSlope(int index) const;
 
 private:
     int numBands = 1;

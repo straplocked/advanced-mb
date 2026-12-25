@@ -90,6 +90,9 @@ namespace Constants
     constexpr float kMaxGlobalOutput = 30.0f;
     constexpr float kDefaultGlobalOutput = 0.0f;
 
+    // Balance between a band's mid and side (dB). At either end the quieter one is off.
+    constexpr float kMaxMsBalance = 30.0f;
+
     // Mix (0-200%)
     constexpr float kMinMix = 0.0f;
     constexpr float kMaxMix = 200.0f;

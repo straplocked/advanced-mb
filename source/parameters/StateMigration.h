@@ -24,11 +24,15 @@
  * Before that, Dynamic Phase and Minimum Phase were the same plain crossover
  * sum. Old states that used Dynamic Phase are moved to Minimum Phase, which
  * is exactly what their author heard.
+ *
+ * Version 4 (Dec 2026): the band edges are parameters. Before that they were
+ * kept in a "BandSlotMapping" child, and one slope (that of the first
+ * crossover) counted for all of them.
  */
 namespace StateMigration
 {
     inline const juce::Identifier kVersionProperty { "rangeSemantics" };
-    constexpr int kCurrentVersion = 3;
+    constexpr int kCurrentVersion = 4;
 
     inline void stampCurrentVersion ( juce::ValueTree& state )
     {
@@ -83,6 +87,39 @@ namespace StateMigration
                 param.setProperty ( "id", "process_mode", nullptr );
                 param.setProperty ( "value", 2, nullptr );
                 state.appendChild ( param, nullptr );
+            }
+        }
+
+        if ( version < 4 )
+        {
+            float slope = 3.0f;
+            for ( const auto& child : state )
+                if ( child.getProperty ( "id" ).toString() == "xover0_slope" )
+                    slope = child.getProperty ( "value", slope );
+
+            const auto set = [&state] ( const juce::String& id, float value )
+            {
+                auto param = state.getChildWithProperty ( "id", id );
+                if ( ! param.isValid() )
+                {
+                    param = juce::ValueTree ( "PARAM" );
+                    param.setProperty ( "id", id, nullptr );
+                    state.appendChild ( param, nullptr );
+                }
+                param.setProperty ( "value", value, nullptr );
+            };
+
+            for ( const auto& band : state.getChildWithName ( "BandSlotMapping" ) )
+            {
+                const int slot = band.getProperty ( "slot", -1 );
+                if ( slot < 0 )
+                    continue;
+                const auto prefix = "band" + juce::String ( slot );
+                set ( prefix + "_used", 1.0f );
+                set ( prefix + "_lo_freq", band.getProperty ( "leftFreq", 20.0f ) );
+                set ( prefix + "_hi_freq", band.getProperty ( "rightFreq", 20000.0f ) );
+                set ( prefix + "_lo_slope", slope );
+                set ( prefix + "_hi_slope", slope );
             }
         }
 
