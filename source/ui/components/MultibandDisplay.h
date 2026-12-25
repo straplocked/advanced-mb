@@ -58,6 +58,10 @@ public:
     std::function<void ( int )> onBandCreated;
 
     void setBandManager ( BandManager* bm ) { bandManager = bm; }
+    void setClashMonitor ( pfs::ClashMonitor* m ) { clashMonitor = m; }
+
+    /** The clash picked in the side panel, or nullptr. */
+    std::function<const pfs::ClashMonitor::Clash*()> getSelectedClash;
 
 private:
     // Coordinate helpers --------------------------------------------------
@@ -70,6 +74,7 @@ private:
     void drawBackground ( juce::Graphics& g );
     void drawGrid ( juce::Graphics& g );
     void drawSpectrum ( juce::Graphics& g );
+    void drawClashes ( juce::Graphics& g );
     void drawBandRegions ( juce::Graphics& g );
     void drawGainReduction ( juce::Graphics& g );
     void drawThresholds ( juce::Graphics& g );
@@ -113,6 +118,7 @@ private:
     // Data ----------------------------------------------------------------
     AdvancedMBProcessor* processor = nullptr;
     BandManager* bandManager = nullptr;
+    pfs::ClashMonitor* clashMonitor = nullptr;
     int selectedBand = -1;
     int draggingCrossover = -1;     // -1 = not dragging
     int draggingControlDot = -1;    // -1 = not dragging a control dot

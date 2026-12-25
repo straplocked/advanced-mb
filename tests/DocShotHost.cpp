@@ -13,8 +13,11 @@
  *        or when the file named by DOC_SHOT_QUIT exists). While running, a
  *        scene file written to the path in DOC_SHOT_APPLY is applied and then
  *        deleted, so a capture script can change parameters mid-session.
+ *        With DOC_SHOT_TRACKS=1 the editor sits on a rhythm guitar track and
+ *        a vocal, a bass and a synth pad run beside it, each with its own EQ.
  */
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_dsp/juce_dsp.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <cmath>
 
@@ -66,10 +69,62 @@ namespace
         }
     };
 
+    /** A sustained part: chords of harmonics, shaped around one or two peaks. */
+    struct Part
+    {
+        juce::String name;
+        juce::Colour colour;
+        std::vector<double> notes;
+        double peakHz, widthOctaves, level, rate;
+        double t = 0.0;
+        juce::Random random { 7 };
+        juce::dsp::StateVariableTPTFilter<float> breath {};     // fills the gaps between the harmonics
+
+        void render (juce::AudioBuffer<float>& b, double sr)
+        {
+            struct Partial { double hz, gain; };
+            std::vector<Partial> partials;
+            for (auto note : notes)
+                for (int k = 1; k * note < 16000.0 && k < 60; ++k)
+                {
+                    const double octaves = std::log2 (k * note / peakHz) / widthOctaves;
+                    const double gain = std::exp (-0.5 * octaves * octaves) + (k < 3 ? 0.4 : 0.02);
+                    partials.push_back ({ k * note, gain * level / std::sqrt ((double) k) });
+                }
+            if (t <= 0.0)
+            {
+                breath.setType (juce::dsp::StateVariableTPTFilterType::bandpass);
+                breath.prepare ({ sr, 512, 1 });
+                breath.setCutoffFrequency ((float) peakHz);
+            }
+            for (int i = 0; i < b.getNumSamples(); ++i, t += 1.0 / sr)
+            {
+                const double vibrato = t + 0.0003 * std::sin (kTwoPi * 5.0 * t);
+                double x = 1.5 * level * breath.processSample (0, random.nextFloat() * 2.0f - 1.0f);
+                for (auto& p : partials)
+                    x += p.gain * std::sin (kTwoPi * p.hz * vibrato + p.hz);
+                x *= 0.6 + 0.4 * std::sin (kTwoPi * rate * t);
+                b.setSample (0, i, (float) x);
+                b.setSample (1, i, (float) x);
+            }
+        }
+    };
+
+    std::vector<Part> makeParts()
+    {
+        return { { "Rhythm Guitar", juce::Colour (0xffe0a030), { 164.8, 246.9, 329.6 }, 2300.0, 0.9, 0.035, 2.0 },
+                 { "Lead Vocal",    juce::Colour (0xff50b0f0), { 293.7 },               2700.0, 0.8, 0.10,  0.7 },
+                 { "Bass",          juce::Colour (0xffb060e0), { 55.0 },                 130.0, 1.0, 0.20,  1.0 },
+                 { "Synth Pad",     juce::Colour (0xff60d080), { 130.8, 196.0 },         420.0, 1.0, 0.05,  0.3 } };
+    }
+
     class AudioPump : public juce::Thread
     {
     public:
         AudioPump (juce::AudioProcessor& p, double sr, int bs) : juce::Thread ("doc-audio"), proc (p), rate (sr), block (bs) {}
+
+        std::vector<Part> parts;                                        // [0] plays through proc
+        std::vector<std::unique_ptr<juce::AudioProcessor>> others;      // the rest through these
         ~AudioPump() override { stopThread (2000); }
 
         void run() override
@@ -84,8 +139,17 @@ namespace
             while (! threadShouldExit())
             {
                 buf.clear();
-                loop.render (buf, juce::jmin (2, ch));
+                if (parts.empty())
+                    loop.render (buf, juce::jmin (2, ch));
+                else
+                    parts[0].render (buf, rate);
                 proc.processBlock (buf, midi);
+                for (size_t i = 0; i < others.size(); ++i)
+                {
+                    buf.clear();
+                    parts[i + 1].render (buf, rate);
+                    others[i]->processBlock (buf, midi);
+                }
                 next += blockMs;
                 const double wait = next - juce::Time::getMillisecondCounterHiRes();
                 if (wait > 0) sleep ((int) wait);
@@ -145,6 +209,26 @@ int main (int argc, char** argv)
     editor->toFront (true);
 
     auto pump = std::make_unique<AudioPump> (*proc, 48000.0, 512);
+    if (juce::SystemStats::getEnvironmentVariable ("DOC_SHOT_TRACKS", "0").getIntValue() != 0)
+    {
+        pump->parts = makeParts();
+        for (size_t i = 0; i < pump->parts.size(); ++i)
+        {
+            auto* track = proc.get();
+            if (i > 0)
+            {
+                pump->others.emplace_back (createPluginFilter());
+                track = pump->others.back().get();
+                track->enableAllBuses();
+                track->setRateAndBufferSizeDetails (48000.0, 512);
+                track->prepareToPlay (48000.0, 512);
+            }
+            juce::AudioProcessor::TrackProperties properties;
+            properties.name = pump->parts[i].name;
+            properties.colourARGB = pump->parts[i].colour.getARGB();
+            track->updateTrackProperties (properties);
+        }
+    }
     pump->startThread();
 
     // Runs until DOC_SHOT_SECONDS pass or the file named by DOC_SHOT_QUIT appears

@@ -14,6 +14,9 @@ All notable changes to this project will be documented in this file.
 - Envelope timing now uses each band's real centre frequency instead of a fixed 1 kHz.
 
 ### Added
+- Track clashes: the Clashes button shows where this track and others with an
+  Advanced plugin mask each other, marks it on the display, and adds a band there
+  that turns this track down, all the time or only while the other one plays.
 - Per-band threshold line on the display (drag it, Shift for fine) with the band's
   live detector level and a highlight while the band is working. The line wins
   over the band's gain dot unless you click right on the dot, and its label is a

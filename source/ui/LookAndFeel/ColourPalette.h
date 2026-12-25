@@ -12,6 +12,7 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <pfs_core/pfs_core.h>
 
 namespace ColourPalette
 {
@@ -130,4 +131,10 @@ namespace ColourPalette
     inline const juce::Colour overlayShadow      { 0x60000000 };
     inline const juce::Colour expertToggleNormal { 0x80ffffff };
     inline const juce::Colour expertToggleActive { 0xddffffff };
+
+    /** Colours for the shared track clash panel and overlay. */
+    inline pfs::ClashColours clashColours()
+    {
+        return { panelTop, knobBackground, gridLineStrong, textBright, textDim, thresholdLine };
+    }
 }

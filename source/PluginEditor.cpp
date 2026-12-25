@@ -16,6 +16,8 @@ AdvancedMBEditor::AdvancedMBEditor ( AdvancedMBProcessor& p )
     : AudioProcessorEditor ( &p ),
       processor ( p ),
       headerToolbar ( p ),
+      clashMonitor ( p.getTrackLink() ),
+      clashPanel ( p.getTrackLink(), clashMonitor, ColourPalette::clashColours() ),
       bandControlPanel ( p.getAPVTS() ),
       bottomControlStrip ( p.getAPVTS() ),
       presetBrowser ( p.getPresetManager() )
@@ -44,6 +46,19 @@ AdvancedMBEditor::AdvancedMBEditor ( AdvancedMBProcessor& p )
 
     // PresetBrowserPanel overlays the right side of the display
     addChildComponent ( presetBrowser );
+
+    // Track clash panel, to the right of the display
+    addChildComponent ( clashPanel );
+    multibandDisplay.setClashMonitor ( &clashMonitor );
+    multibandDisplay.getSelectedClash = [this] { return clashPanel.getSelected(); };
+    bottomControlStrip.onClashClicked = [this] { showClashPanel ( ! clashPanel.isVisible() ); };
+    clashPanel.onClose = [this] { showClashPanel ( false ); };
+    clashPanel.onStateChanged = [this] { processor.sessionStateChanged(); };
+    clashPanel.onOwnCut = [this] ( const pfs::link::CutRequest& cut ) { return selectSlot ( processor.addCut ( cut ) ); };
+    clashPanel.onDuck = [this] ( const pfs::link::CutRequest& cut, float otherLevelDb )
+    {
+        return selectSlot ( processor.addDuck ( cut, otherLevelDb ) );
+    };
 
     // HelpOverlay covers the entire editor
     addChildComponent ( helpOverlay );
@@ -148,7 +163,11 @@ void AdvancedMBEditor::resized()
     meterArea.removeFromLeft ( gap );
     grMeter.setBounds     ( meterArea.removeFromLeft ( meterW ) );
 
-    // Multiband display always fills the full remaining space (no docking)
+    // The clash panel takes its own space: the graph next to it stays whole
+    if ( clashPanel.isVisible() )
+        clashPanel.setBounds ( bounds.removeFromRight ( pfs::ClashPanel::kWidth ) );
+
+    // The multiband display fills the rest
     multibandDisplay.setBounds ( bounds );
 
     // Reposition floating panel overlay if visible
@@ -171,6 +190,30 @@ void AdvancedMBEditor::resized()
     // Help overlay covers everything
     helpOverlay.setBounds ( getLocalBounds() );
     helpOverlay.toFront ( false );
+}
+
+void AdvancedMBEditor::showClashPanel ( bool show )
+{
+    // Opening it also shows the other tracks on the graph
+    if ( show && ! clashPanel.isVisible() )
+        processor.getTrackLink().setShownOnGraph ( true );
+    clashPanel.setVisible ( show );
+    bottomControlStrip.setClashPanelOpen ( show );
+    resized();
+}
+
+bool AdvancedMBEditor::selectSlot ( int slot )
+{
+    const auto& bands = processor.getBandManager().getActiveBands();
+    for ( int i = 0; i < static_cast<int> ( bands.size() ); ++i )
+    {
+        if ( bands[static_cast<size_t> ( i )].slotIndex != slot )
+            continue;
+        multibandDisplay.setSelectedBand ( i );
+        multibandDisplay.onBandSelected ( i );
+        return true;
+    }
+    return false;
 }
 
 //==============================================================================

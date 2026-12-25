@@ -36,13 +36,17 @@ private:
     void timerCallback() override;
     void showBandControlPanel();
     void hideBandControlPanel();
+    void showClashPanel ( bool show );
+    bool selectSlot ( int slot );
 
     AdvancedMBProcessor& processor;
 
     AdvancedMBLookAndFeel lookAndFeel;
 
     HeaderToolbar headerToolbar;
+    pfs::ClashMonitor clashMonitor;
     MultibandDisplay multibandDisplay;
+    pfs::ClashPanel clashPanel;
     BandControlPanel bandControlPanel;
     BottomControlStrip bottomControlStrip;
     LevelMeterComponent inputMeter;
