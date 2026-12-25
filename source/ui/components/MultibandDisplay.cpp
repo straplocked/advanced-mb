@@ -110,6 +110,9 @@ float MultibandDisplay::yToDb ( float y ) const
 
 void MultibandDisplay::timerCallback()
 {
+    if ( clashMonitor != nullptr && isShowing() )    // a hidden window should not keep all tracks analysing
+        clashMonitor->update();
+
     // Smooth per-band GR values for visualization
     if ( processor != nullptr && bandManager != nullptr )
     {
@@ -149,6 +152,7 @@ void MultibandDisplay::paint ( juce::Graphics& g )
     drawGrid ( g );
     drawBandRegions ( g );   // translucent band tints sit behind the spectrum
     drawSpectrum ( g );
+    drawClashes ( g );
     drawThresholds ( g );
     drawGainReduction ( g );
     drawRangeRegions ( g );
@@ -158,6 +162,24 @@ void MultibandDisplay::paint ( juce::Graphics& g )
     drawBandButtons ( g );
     drawHoverPreview ( g );
     drawAxisLabels ( g );
+}
+
+void MultibandDisplay::drawClashes ( juce::Graphics& g )
+{
+    if ( clashMonitor == nullptr || processor == nullptr )
+        return;
+
+    const pfs::ClashOverlay::Axes axes {
+        getLocalBounds().toFloat(),
+        [this] ( float hz ) { return frequencyToX ( hz ); },
+        [this] ( float db ) { return spectrumDbToY ( db ); }
+    };
+    const auto colours = ColourPalette::clashColours();
+    if ( processor->getTrackLink().isShownOnGraph() )
+        pfs::ClashOverlay::paint ( g, *clashMonitor, axes, colours );
+    if ( getSelectedClash )
+        if ( const auto* clash = getSelectedClash() )
+            pfs::ClashOverlay::paintSelection ( g, *clash, axes, colours );
 }
 
 void MultibandDisplay::resized()

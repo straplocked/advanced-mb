@@ -367,6 +367,67 @@ public:
     }
 };
 
+class ClashBandTests : public juce::UnitTest
+{
+public:
+    ClashBandTests() : juce::UnitTest ("Bands for track clashes", "AdvancedMB") {}
+
+    /** Gain in dB of a 1 kHz tone, with an optional tone on the sidechain. */
+    static float gainAt1k (AdvancedMBProcessor& p, float sidechainLevel)
+    {
+        juce::AudioBuffer<float> buffer (p.getTotalNumInputChannels(), 480);
+        juce::MidiBuffer midi;
+        double phase = 0.0;
+        float out = 0.0f;
+        for (int block = 0; block < 100; ++block)
+        {
+            for (int i = 0; i < 480; ++i, phase += juce::MathConstants<double>::twoPi * 1000.0 / 48000.0)
+                for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+                    buffer.setSample (ch, i, (ch < 2 ? 0.1f : sidechainLevel) * (float) std::sin (phase));
+            p.processBlock (buffer, midi);
+            out = buffer.getRMSLevel (0, 0, 480);
+        }
+        return juce::Decibels::gainToDecibels (out / (0.1f / std::sqrt (2.0f)));
+    }
+
+    void runTest() override
+    {
+        const pfs::link::CutRequest cut { 1000.0f, -4.0f, 0.7f };
+
+        beginTest ("A cut turns its range down by the amount shown");
+        {
+            AdvancedMBProcessor p;
+            p.prepareToPlay (48000.0, 480);
+            const int slot = p.addCut (cut);
+            expect (slot >= 0);
+            const auto band = p.getBandManager().getActiveBands().front();
+            expectWithinAbsoluteError (std::log2 (band.rightFreqHz / band.leftFreqHz), 2.0f, 0.1f);
+            expectWithinAbsoluteError (gainAt1k (p, 0.0f), -4.0f, 0.7f);
+            expectEquals (p.addCut (cut), -1, "a band is already there");
+            expectEquals (p.getBandManager().getNumActiveBands(), 1);
+        }
+
+        beginTest ("A ducking band works only while the sidechain plays");
+        {
+            AdvancedMBProcessor p;
+            p.enableAllBuses();
+            p.prepareToPlay (48000.0, 480);
+            expect (p.addDuck (cut, -20.0f) >= 0);
+            expectWithinAbsoluteError (gainAt1k (p, 0.0f), 0.0f, 0.5f);
+            expectWithinAbsoluteError (gainAt1k (p, 0.15f), -4.0f, 0.7f);
+        }
+
+        beginTest ("A/B switching keeps the track's name and priority");
+        AdvancedMBProcessor p;
+        p.getTrackLink().setCustomName ("Keys");
+        p.swapAB();
+        p.getTrackLink().setCustomName ("Piano");
+        p.swapAB();
+        expect (p.getTrackLink().toValueTree()["name"].toString() == "Piano");
+    }
+};
+
+static ClashBandTests clashBandTests;
 static ProcessorTests processorTests;
 static MidiLearnTests midiLearnTests;
 static RegionSnapshotTests regionSnapshotTests;

@@ -51,6 +51,13 @@ BottomControlStrip::BottomControlStrip ( juce::AudioProcessorValueTreeState& vts
     stylePrefix ( analyzerLabel, "Analyzer:" );
     styleCombo ( analyzerModeCombo, { "Off", "Pre", "Post", "Pre+Post" }, "bottom.analyzerMode" );
 
+    clashButton.setColour ( juce::TextButton::buttonOnColourId, juce::Colour ( 0xffff4d4d ).withAlpha ( 0.35f ) );
+    clashButton.setColour ( juce::TextButton::textColourOffId, ColourPalette::textDim );
+    clashButton.setColour ( juce::TextButton::textColourOnId, ColourPalette::textBright );
+    clashButton.setComponentID ( "bottom.clashes" );
+    clashButton.onClick = [this] { if ( onClashClicked ) onClashClicked(); };
+    addAndMakeVisible ( clashButton );
+
     // ========================= Mix & Output sliders =========================
     auto styleSlider = [&] ( juce::Slider& slider, const juce::String& suffix,
                              int decimals, const juce::String& componentID )
@@ -137,6 +144,7 @@ void BottomControlStrip::resized()
 
     analyzerLabel.setBounds ( bounds.removeFromLeft ( 58 ).reduced ( 0, vPad ) );
     analyzerModeCombo.setBounds ( bounds.removeFromLeft ( 78 ).reduced ( 0, vPad ) );
-    bounds.removeFromLeft ( 4 );
+    bounds.removeFromLeft ( 8 );
+    clashButton.setBounds ( bounds.removeFromLeft ( 64 ).reduced ( 0, vPad ) );
 
 }

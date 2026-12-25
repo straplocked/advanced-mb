@@ -54,6 +54,7 @@ public:
 
     void getStateInformation ( juce::MemoryBlock& destData ) override;
     void setStateInformation ( const void* data, int sizeInBytes ) override;
+    void updateTrackProperties ( const TrackProperties& properties ) override { trackLink.setTrackProperties ( properties ); }
 
     //==============================================================================
     // Accessors for the editor and other components
@@ -68,6 +69,18 @@ public:
     PresetManager& getPresetManager() { return presetManager; }
     BandManager& getBandManager() { return bandManager; }
     MIDILearnManager& getMIDILearnManager() { return midiLearnManager; }
+    pfs::TrackLink& getTrackLink() { return trackLink; }
+
+    /** Adds a band around a clash that turns it down by a fixed amount.
+        Returns its slot, or -1 if all bands are used or one is already there. */
+    int addCut ( const pfs::link::CutRequest& cut );
+
+    /** The same, but it only turns down while the sidechain input is loud there.
+        keyLevelDb: how loud the sidechain normally is in that range. */
+    int addDuck ( const pfs::link::CutRequest& cut, float keyLevelDb );
+
+    /** Tells the host that something outside the parameters needs saving. */
+    void sessionStateChanged() { updateHostDisplay ( ChangeDetails().withNonParameterStateChanged ( true ) ); }
 
     // FFT data access for analyzer
     /** Editor lifetime hooks. The spectrum analyzer FFTs only run while at
@@ -93,6 +106,9 @@ private:
     void process ( juce::AudioBuffer<float>&, const juce::MidiBuffer&, bool bypassed );
     void render ( juce::AudioBuffer<float>&, const juce::MidiBuffer& );
 
+    int addClashBand ( const pfs::link::CutRequest& cut );
+    void setBandParameter ( int slot, const juce::String& suffix, float value );
+
     juce::UndoManager undoManager { 30000, 30 };
     juce::AudioProcessorValueTreeState apvts;
 
@@ -108,6 +124,9 @@ private:
 
     // Latency-compensated bypass (lookahead delays the processed signal)
     pfs::HostBypass hostBypass;
+
+    // Shares this track's spectrum with the other Advanced plugins
+    pfs::TrackLink trackLink { pfs::link::PluginKind::multiband };
 
     PresetManager presetManager;
     MIDILearnManager midiLearnManager;

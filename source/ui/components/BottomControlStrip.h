@@ -32,6 +32,9 @@ public:
     void paint ( juce::Graphics& g ) override;
     void resized() override;
 
+    std::function<void()> onClashClicked;
+    void setClashPanelOpen ( bool open ) { clashButton.setToggleState ( open, juce::dontSendNotification ); }
+
 private:
     juce::AudioProcessorValueTreeState& apvts;
 
@@ -39,6 +42,8 @@ private:
     juce::ComboBox processingModeCombo;
     juce::ComboBox oversamplingCombo;
     juce::ComboBox analyzerModeCombo;
+
+    juce::TextButton clashButton { "Clashes" };
 
     // Prefix labels
     juce::Label oversamplingLabel;

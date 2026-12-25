@@ -26,6 +26,7 @@ Advanced MB is part of a family of sibling plugins: **advanced-eq**, **advanced-
 - Dry/wet mix (0--200%)
 - MIDI Learn for CC mapping
 - A/B state comparison
+- Track clashes: shows where this track and others with an Advanced plugin mask each other, and adds a band there (fixed cut, or ducking from the sidechain)
 - Keyboard shortcuts for common operations
 - Resizable UI
 

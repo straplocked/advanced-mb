@@ -70,6 +70,7 @@ inline juce::String getHelpText ( const juce::String& componentID )
         { "global.processMode",  "Processing Mode \xe2\x80\x94 selects the crossover filter topology. Dynamic Phase only shifts phase where a band is working (transparent when idle), Linear Phase never shifts phase but adds latency, Minimum Phase is the classic zero-latency crossover." },
         { "global.oversample",   "Oversampling \xe2\x80\x94 processes at a higher sample rate for cleaner compression. Cuts aliasing from fast gain changes; costs CPU and a little latency (Off, 2x, 4x)." },
         { "global.analyzerMode", "Analyzer Mode \xe2\x80\x94 toggles the real-time FFT spectrum display. Off, Pre (input only), Post (output only), or Pre+Post (both overlaid)." },
+        { "bottom.clashes",      "Track Clashes \xe2\x80\x94 shows where this track and others with an Advanced plugin get in each other's way, and offers bands and cuts that fix it." },
         { "global.globalOutput",  "Global Output \xe2\x80\x94 master output gain applied after all bands are summed (-30 to +30 dB)." },
         { "global.mix",          "Mix \xe2\x80\x94 blends the dry (unprocessed) and wet (compressed) signals for parallel compression. 100% = fully compressed, 0% = bypass (0 to 200%)." },
         { "global.numBands",     "Number of Bands \xe2\x80\x94 sets how many frequency bands are active (1 to 6). More bands give finer control but increase complexity." },
