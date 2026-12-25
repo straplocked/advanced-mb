@@ -78,7 +78,9 @@ endif()
 
 # --- Binary Data (fonts) ---
 juce_add_binary_data(AdvancedMBBinaryData SOURCES
-    resources/fonts/SpaceGrotesk-Regular.ttf
+    resources/fonts/SpaceGrotesk-Medium.ttf
+    resources/fonts/SpaceGrotesk-Bold.ttf
+    resources/fonts/JetBrainsMono-Medium.ttf
     resources/fonts/Audiowide-Regular.ttf
 )
 

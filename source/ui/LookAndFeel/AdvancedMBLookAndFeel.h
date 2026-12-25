@@ -20,6 +20,8 @@ class AdvancedMBLookAndFeel : public juce::LookAndFeel_V4
 public:
     AdvancedMBLookAndFeel()
     {
+        setDefaultSansSerifTypeface (Fonts::getSpaceGroteskTypeface());
+
         setColour ( juce::ResizableWindow::backgroundColourId, ColourPalette::background );
         setColour ( juce::Slider::rotarySliderFillColourId, ColourPalette::knobForeground );
         setColour ( juce::Slider::rotarySliderOutlineColourId, ColourPalette::knobBackground );
@@ -35,6 +37,49 @@ public:
         setColour ( juce::PopupMenu::textColourId, ColourPalette::textBright );
         setColour ( juce::PopupMenu::highlightedBackgroundColourId, ColourPalette::knobBackground );
         setColour ( juce::PopupMenu::highlightedTextColourId, ColourPalette::textBright );
+    }
+
+    // Combo boxes use the same family and scale as the rest of the UI. The
+    // size shrinks (down to 9 px) only as far as needed for the longest item
+    // to fit, so narrow menus show "Normal" / "Optimized" instead of "Nor...".
+    juce::Font getComboBoxFont (juce::ComboBox& box) override
+    {
+        auto font = Fonts::getBody (11.0f);
+        const float available = (float) box.getWidth() - 18.0f;
+        float widest = 0.0f;
+        for (int i = 0; i < box.getNumItems(); ++i)
+            widest = juce::jmax (widest, juce::GlyphArrangement::getStringWidth (font, box.getItemText (i)));
+        if (widest > available && available > 0.0f)
+            font = font.withHeight (juce::jmax (9.0f, font.getHeight() * available / widest));
+        return font;
+    }
+
+    void positionComboBoxText (juce::ComboBox& box, juce::Label& label) override
+    {
+        label.setBounds (1, 1, box.getWidth() - 16, box.getHeight() - 2);
+        label.setFont (getComboBoxFont (box));
+        label.setMinimumHorizontalScale (0.85f);
+    }
+
+    // Opened menus (combo lists, context menus) use the UI font too.
+    juce::Font getPopupMenuFont() override
+    {
+        return Fonts::getBody (12.0f);
+    }
+
+    // Value text boxes under knobs and sliders use the fixed-width value font.
+    juce::Font getLabelFont (juce::Label& label) override
+    {
+        if (auto* slider = dynamic_cast<juce::Slider*> (label.getParentComponent()))
+        {
+            const auto style = slider->getSliderStyle();
+            if (style == juce::Slider::LinearBar)
+                return Fonts::getMono (14.0f);   // Mix / Output
+            if (slider->isRotary())
+                return Fonts::getMono (13.0f);   // band panel knob row
+            return Fonts::getMono (11.0f);       // band panel slider row (tighter)
+        }
+        return juce::LookAndFeel_V4::getLabelFont (label);
     }
 
     void drawRotarySlider ( juce::Graphics& g, int x, int y, int width, int height,
