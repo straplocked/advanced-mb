@@ -193,6 +193,7 @@ private:
     juce::uint32 wheelStepEnds = 0;
     double dragViewLo = 0.0, dragViewHi = 1.0;
     int marqueeBase = 0;
+    bool wasSelected = false;                   // the band under the mouse, before the click
     juce::String tooltip;
 
     double viewLo = 0.0, viewHi = 1.0;          // visible part of 20 Hz .. 20 kHz, log-scaled

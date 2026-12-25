@@ -12,23 +12,26 @@ Advanced MB is part of a family of sibling plugins: **advanced-eq**, **advanced-
 ## Features
 
 - Up to 6 bands with dynamic add/remove via an interactive spectrum display
-- Linkwitz-Riley crossover filters with selectable slopes (6/12/18/24/36/48 dB/oct)
-- Compress and Expand (downward expansion) modes per band
-- Percentage-based attack/release (0--100%, Pro-MB style) with frequency-dependent scaling
+- Bands stand alone or share an edge; every edge has its own slope (6/12/18/24/36/48 dB/oct). Split, unsnap and slope buttons sit on the edge
+- Exact gain curves: what each band may do, what it does now, and the sum of all bands
+- Select several bands and edit them together
+- Compress and Expand modes per band, downward or upward (the sign of Range)
+- Attack and release in ms, scaled with the frequency of the band; Adaptive follows the music
 - Three processing modes: Dynamic Phase, Linear Phase (FIR), Minimum Phase (IIR)
 - Oversampling: Off, 2x, 4x (linear-phase, latency reported to the host)
-- Band/Free sidechain with configurable bandpass filter
+- Triggered by the band itself, by a free range of the spectrum or by the external sidechain, with a button to listen to it
+- Solo and mute per band (hold: only for a moment)
 - Full spectrum analyzer (pre, post, or both)
 - Per-band gain reduction metering
 - 15 factory presets across Mastering, Mixing, Creative, and Starting Points categories
-- Stereo and Mid/Side processing with adjustable stereo link per band
-- Oversampling (1x / 2x / 4x)
+- Stereo and Mid/Side processing with adjustable stereo link per band, mid only or side only, and a mid/side balance
+- Band presets, and your own settings for new bands and new instances
+- Input and output level and balance, bypass as a host parameter
 - Dry/wet mix (0--200%)
 - MIDI Learn for CC mapping
-- A/B state comparison
+- Undo and redo of everything, bands included; A/B comparison that is saved with the session
 - Track clashes: shows where this track and others with an Advanced plugin mask each other, and adds a band there (fixed cut, or ducking from the sidechain)
-- Keyboard shortcuts for common operations
-- Resizable UI
+- Type any value, notes included ("A4", "2x"); zoom into the frequency scale; window sizes up to the whole screen
 
 ## Screenshots
 
@@ -36,10 +39,26 @@ Captured headless from the real editor and processor (a synthetic drum loop over
 
 | | |
 |---|---|
-| ![Four bands](docs/images/overnight-mb-bands.png) | ![Adding bands and moving a crossover](docs/images/overnight-mb-add-band.gif) |
-| Four compressing bands with the Pre+Post analyzer; each band's shaded curve shows its range. | Clicking empty space adds a band; dragging a dashed band edge moves its crossover. |
-| ![Band threshold and range](docs/images/overnight-mb-band-range.png) | |
-| Band 1 selected: threshold -34 dB, range -9 dB, ratio 4:1. | |
+| ![Three bands](docs/images/overnight-mb-bands.png) | ![Adding bands and moving an edge](docs/images/overnight-mb-add-band.gif) |
+| Shaded: how far each band may go, and what it does now. Yellow: all bands together. | Click an empty place for a band; drag its edges. |
+| ![Split and unsnap](docs/images/mb-split.gif) | ![Several bands](docs/images/mb-select.gif) |
+| The buttons on a shared edge put a band there, or take the two apart. | Select bands with a drag or Cmd/Ctrl-click, then edit them together. |
+| ![Band panel](docs/images/mb-band-panel.png) | ![Band 1 selected](docs/images/overnight-mb-band-range.png) |
+| Mostly the side, a free trigger range (bar at the bottom), and different slopes on the two edges. | Band 1 selected: threshold -34 dB, range -9 dB, ratio 4:1. |
+
+## Mouse and keys
+
+| Where | What |
+|---|---|
+| Empty place | click: new band; drag: select |
+| Band | click: select, Cmd/Ctrl: add, Shift: up to there; hold: freeze the spectrum; wheel: width; right-click: menu |
+| Dot | up/down: level, sideways: frequency, Alt: both, Cmd/Ctrl: width, double-click: type |
+| Edge | drag, double-click: type; the buttons split, unsnap and set the slope |
+| Threshold line, range curve | drag, double-click: type |
+| S, M | click; Cmd/Ctrl: only this one; hold: only for a moment |
+| Frequency scale | sideways: move, up/down or wheel: zoom, double-click: all of it |
+| Knobs, sliders | Shift: fine, double-click: type, Cmd/Ctrl-click: default, right-click: MIDI learn; Alt on Output: also turns Mid/Side the other way |
+| Keys | arrows: level and frequency, Tab: next band, Enter: type the frequency, Delete, Esc, Cmd/Ctrl+A, Cmd/Ctrl+Z, Shift+Cmd/Ctrl+Z |
 
 ## Plugin Formats
 
@@ -109,7 +128,7 @@ Built plugins are copied to the system plugin folder automatically (`COPY_PLUGIN
 ### Signal Flow
 
 ```
-Input -> Crossover Filter Bank -> Per-Band Compression -> Sum -> Dry/Wet Mix -> Global Output
+Input level/balance -> Crossover Filter Bank -> Per-Band Compression -> Sum -> Dry/Wet Mix -> Global Output
                |                        |
         Linkwitz-Riley              Threshold
         split (2-6 bands)           Ratio / Knee

@@ -77,7 +77,8 @@ source/
 ├── ui/
 │   ├── components/
 │   │   ├── MultibandDisplay     # Interactive spectrum + band visualization
-│   │   ├── BandControlPanel     # Floating per-band control popup
+│   │   ├── BandControlPanel     # Floating control popup for the selected bands
+│   │   ├── ParamSlider.h        # Slider for one parameter of one or several bands
 │   │   ├── HeaderToolbar        # Presets, undo/redo, A/B
 │   │   ├── BottomControlStrip   # Global controls (mix, output, OS)
 │   │   ├── LevelMeterComponent  # I/O + GR meters
@@ -87,6 +88,7 @@ source/
 ├── parameters/
 │   ├── ParameterLayout          # APVTS parameter creation
 │   ├── ParameterIDs.h           # Parameter ID string constants
+│   ├── ParameterUndo.h          # Undo history of user edits only
 │   └── MultibandParameterAttachment  # Lock-free APVTS→DSP bridge
 ├── analyzer/
 │   ├── FFTProcessor             # Spectrum analysis (4096-point FFT)
@@ -105,6 +107,7 @@ source/
 
 - **Parameter Pool**: 6 fixed APVTS slots with dynamic band assignment via `BandManager`. Slot indices are stable for DAW automation.
 - **Region Model**: User bands + gap regions between them — up to 13 regions total (6 bands + 7 gaps).
+- **Edits**: UI code writes parameters through `ParameterUndo` (`beginStep`/`write`/`endStep`), so a drag is one undo step and automation is none.
 - **Atomic Bridge**: `MultibandParameterAttachment` reads all APVTS atomics into a struct each `processBlock`.
 - **Triple Buffer**: Lock-free audio→UI data transfer for spectrum/metering.
 - **DSP Lifecycle**: All DSP classes implement `prepare(sampleRate, blockSize)` / `reset()` / `process(buffer)`.

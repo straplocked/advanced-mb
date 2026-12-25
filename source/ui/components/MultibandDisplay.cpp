@@ -1145,6 +1145,7 @@ void MultibandDisplay::nudgeSelected ( float dB, float octaves )
 
 void MultibandDisplay::mouseMove ( const juce::MouseEvent& e )
 {
+    refresh();
     mousePos = e.position;
     mouseInside = true;
     hover = hitTest ( mousePos );
@@ -1231,7 +1232,19 @@ void MultibandDisplay::mouseDown ( const juce::MouseEvent& e )
 
     // On a band: Cmd/Ctrl adds or removes it, Shift selects everything between
     const int bit = 1 << hover.slot;
+    const bool add = e.mods.isCommandDown() || e.mods.isCtrlDown();
+    wasSelected = ( selectedSlots & bit ) != 0;
     marqueeBase = 0;
+    if ( add )
+    {
+        // On the dot it may become a drag of the width: removing waits for mouseUp
+        marqueeBase = selectedSlots;
+        if ( ! wasSelected || hover.target != Target::dot )
+            setSelection ( selectedSlots ^ bit, wasSelected ? -1 : hover.slot );
+        if ( hover.target == Target::dot )
+            beginDrag ( Drag::width );
+        return;
+    }
     if ( e.mods.isShiftDown() && hover.target == Target::band && primarySlot >= 0 )
     {
         const int a = positionOf ( primarySlot ), b = positionOf ( hover.slot );
@@ -1240,18 +1253,13 @@ void MultibandDisplay::mouseDown ( const juce::MouseEvent& e )
             mask |= 1 << bands[static_cast<size_t> ( i )].slotIndex;
         setSelection ( mask, primarySlot );
     }
-    else if ( ( e.mods.isCommandDown() || e.mods.isCtrlDown() ) && hover.target == Target::band )
-    {
-        marqueeBase = selectedSlots;
-        setSelection ( selectedSlots ^ bit, ( selectedSlots & bit ) != 0 ? -1 : hover.slot );
-    }
     else if ( ( selectedSlots & bit ) == 0 )
         selectSlot ( hover.slot );
     else
         setSelection ( selectedSlots, hover.slot );
 
     if ( hover.target == Target::dot )
-        beginDrag ( e.mods.isCommandDown() || e.mods.isCtrlDown() ? Drag::width : Drag::dot );
+        beginDrag ( Drag::dot );
     else if ( hover.target == Target::threshold )
         beginDrag ( Drag::threshold );
     else if ( hover.target == Target::range )
@@ -1331,6 +1339,9 @@ void MultibandDisplay::mouseDrag ( const juce::MouseEvent& e )
         }
 
         case Drag::width:
+            if ( ! axisChosen && ! wasSelected )
+                selectSlot ( dragHit.slot );
+            axisChosen = true;      // it is a drag, not a click
             changeWidth ( dragStart, ( offset.x - offset.y ) * fine * 2.0f * octavesPerPixel );
             if ( const auto* band = findBand ( dragHit.slot ) )
                 tooltip = juce::String ( std::log2 ( band->rightFreqHz / band->leftFreqHz ), 2 ) + " octaves";
@@ -1384,7 +1395,10 @@ void MultibandDisplay::mouseUp ( const juce::MouseEvent& e )
     const auto was = drag;
     const bool held = juce::Time::getMillisecondCounter() - dragStartTime > kHoldMs;
     const int slot = dragHit.slot;
+    const bool toggled = was == Drag::width && ! axisChosen && wasSelected;
     endDrag();
+    if ( toggled )
+        setSelection ( selectedSlots & ~( 1 << slot ), -1 );
 
     if ( ( was == Drag::solo || was == Drag::mute ) && held )
         toggleListening ( was == Drag::solo ? BandID::solo : BandID::mute, slot, false );   // held: only for a moment
@@ -1417,6 +1431,7 @@ void MultibandDisplay::mouseDoubleClick ( const juce::MouseEvent& e )
 void MultibandDisplay::mouseWheelMove ( const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel )
 {
     const float amount = ( std::abs ( wheel.deltaY ) > std::abs ( wheel.deltaX ) ? wheel.deltaY : wheel.deltaX ) * ( wheel.isReversed ? -1.0f : 1.0f );
+    refresh();
     const auto hit = hitTest ( e.position );
     if ( hit.target == Target::scale || hit.slot < 0 || drag != Drag::none )
     {
@@ -1445,6 +1460,7 @@ void MultibandDisplay::mouseWheelMove ( const juce::MouseEvent& e, const juce::M
 
 bool MultibandDisplay::keyPressed ( const juce::KeyPress& key )
 {
+    refresh();
     const auto code = key.getKeyCode();
     const float fine = key.getModifiers().isShiftDown() ? 0.2f : 1.0f;
     if ( key == juce::KeyPress ( 'a', juce::ModifierKeys::commandModifier, 0 ) )
@@ -1455,7 +1471,7 @@ bool MultibandDisplay::keyPressed ( const juce::KeyPress& key )
         setSelection ( all, primarySlot );
         return true;
     }
-    if ( selectedSlots == 0 )
+    if ( findBand ( primarySlot ) == nullptr )
         return false;
     if ( code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey ) { deleteSelectedBands(); return true; }
     if ( code == juce::KeyPress::escapeKey ) { setSelection ( 0, -1 ); return true; }

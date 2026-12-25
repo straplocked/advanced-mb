@@ -102,6 +102,7 @@ public:
 private:
     void attachAll();
     ParamSlider::Parameters parametersFor ( const juce::String& suffix ) const;
+    float valueOf ( const juce::String& suffix ) const;
     void updateStereoLink();
     void showPresetMenu();
     void updateTriggerRange();

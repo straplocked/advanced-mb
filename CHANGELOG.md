@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- The band layout is made of parameters now, so undo and automation cover it.
+- Undo no longer records host automation and MIDI; a drag is one step.
+- A/B is saved with the session, and undo starts afresh with it.
+- S and M on the display were listen and on/off. They are solo and mute now.
+- The gain reduction meter kept the last value of a band that was removed.
+- Removing a band while it was working could click.
+- Presets leave oversampling, the analyzer, MIDI learn and bypass alone.
 - Threshold did nothing in Compress mode when Range was negative. The DSP ignored
   the Range sign, so a negative Range turned the band into a fixed boost. Range now
   works like Pro-MB: negative = downward, positive = upward compression/expansion.
@@ -14,6 +21,14 @@ All notable changes to this project will be documented in this file.
 - Envelope timing now uses each band's real centre frequency instead of a fixed 1 kHz.
 
 ### Added
+- A slope for each edge, split and unsnap, solo, mute, mid or side only,
+  mid/side balance, adaptive attack and release, input level, input and output
+  balance, a switch for lookahead, bypass as a host parameter.
+- Exact gain curves with the sum of all bands, a gain scale of 3 to 30 dB, zoom,
+  several bands selected at once, typed values, keys, a menu for each band.
+- Band presets, settings for new bands and new instances, copy and paste,
+  A/B copy, window sizes, analyzer resolution, speed, tilt, freeze and the
+  spectrum of the sidechain.
 - Track clashes: the Clashes button shows where this track and others with an
   Advanced plugin mask each other, marks it on the display, and adds a band there
   that turns this track down, all the time or only while the other one plays.
@@ -27,6 +42,7 @@ All notable changes to this project will be documented in this file.
 - DSP regression tests (`-DADVANCED_MB_BUILD_TESTS=ON`).
 
 ### Changed
+- New bands start with adaptive timing on. Bands of older sessions keep it off.
 - New bands start at ratio 4:1 and range -30 dB (threshold 0 dB) instead of 1:1 and
   0 dB, so dragging the threshold works straight away. The threshold label says
   when ratio or range is what's keeping a band idle.

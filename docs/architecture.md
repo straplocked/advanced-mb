@@ -84,12 +84,22 @@ MultibandEngine
 AdvancedMBEditor (juce::AudioProcessorEditor)
   |-- HeaderToolbar          (preset selector, undo/redo, A/B, settings)
   |-- MultibandDisplay       (spectrum analyzer, crossover handles, GR meters)
-  |-- BandControlPanel       (per-band knobs and controls)
-  |-- BottomControlStrip     (global controls: mix, output, oversampling)
+  |-- BandControlPanel       (settings of the selected bands, made of ParamSliders)
+  |-- BottomControlStrip     (global controls, analyzer settings, levels)
   |-- LevelMeterComponent    (input/output level meters)
   |-- HelpOverlay            (interactive tooltip overlay)
   +-- AdvancedMBLookAndFeel  (custom fonts, colours, drawing routines)
 ```
+
+### Bands, edits and undo
+
+The band layout is a set of parameters (`used`, `lo_freq`, `hi_freq`,
+`lo_slope`, `hi_slope`). `BandManager` turns them into an ordered layout for
+both threads; a sequence number keeps the audio thread from seeing half of an
+edit. `ParameterUndo` records what the user edits, never automation: every drag
+or menu command is a step between `beginStep()` and `endStep()`.
+`MultibandDisplay` holds the selection (a bit mask of slots and a primary one);
+the panel edits all selected bands.
 
 ## Threading Model
 
@@ -150,8 +160,8 @@ The audio thread path (`processBlock` -> `MultibandEngine::process`) adheres to 
 | `LinearPhaseCrossover`  | `source/dsp/LinearPhaseCrossover.h` | FFT-based linear-phase crossover alternative.               |
 | `CompressorMath`       | `source/utils/CompressorMath.h`| Static utility functions for gain reduction, time-to-coefficient conversion. |
 | `TripleBuffer<T>`      | `source/analyzer/TripleBuffer.h` | Lock-free single-producer/single-consumer triple buffer for metering. |
-| `FFTProcessor`         | `source/analyzer/FFTProcessor.h` | Windowed FFT for spectrum analysis (4096 bins).                 |
+| `FFTProcessor`         | `source/analyzer/FFTProcessor.h` | Windowed FFT for spectrum analysis (1024 to 8192 points).                 |
 
 ## State Persistence
 
-Plugin state is serialized as XML via JUCE's `ValueTree`. `getStateInformation()` exports the APVTS tree to binary XML; `setStateInformation()` restores it. An A/B comparison feature stores two independent state snapshots (`stateSlotA`, `stateSlotB`) that can be swapped at runtime.
+Plugin state is serialized as XML via JUCE's `ValueTree`. `getStateInformation()` exports the APVTS tree to binary XML; `setStateInformation()` restores it. The other A/B slot and how the window looks (`ViewSettings`) are part of the session, too. `StateMigration.h` brings older sessions up to date.

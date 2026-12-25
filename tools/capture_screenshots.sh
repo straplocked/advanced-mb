@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Captures the documentation screenshots and GIFs in docs/images/overnight-*.
+# Captures the documentation screenshots and GIFs in docs/images.
 #
 # Runs the real editor + processor (tests/DocShotHost.cpp, target
 # AdvancedMBDocShotHost) on a private Xvfb display, feeds it a synthetic
@@ -58,45 +58,93 @@ drag() {
     sleep 0.2; xdotool mouseup 1
 }
 
-# Analyzer on (Pre+Post); bands are added with the mouse below
-echo "analyzer_mode=3" > "$work/base.scene"
+# The graph is 1034 px wide from x = 0, for 20 Hz to 20 kHz on a log scale
+cat > "$work/base.scene" <<'S'
+analyzer_mode=3
+S
 park
 "$host" "$work/base.scene" >"$work/host.log" 2>&1 &
 host_pid=$!
-sleep 5
+sleep 4
 
-echo "capturing:"
-# Click empty space to add a band; drag a dashed band edge to move a crossover
-record overnight-mb-add-band 8
-sleep 0.4
-for x in 120 360 880; do xdotool mousemove $x 450 click 1; sleep 0.6; done
-xdotool mousemove 821 476 click 1; park; sleep 0.4   # close the band panel (X)
-drag 463 420 600 420 30          # band 2's upper edge up to ~1.5 kHz
-sleep 0.3
-drag 600 420 500 420 25          # and back down to ~600 Hz
-sleep 0.3
-xdotool mousemove 650 450 click 1; sleep 0.6   # fourth band in the gap
-xdotool mousemove 821 476 click 1; park
-endrec
-
-# Compress the four bands (expand the top one) so gain reduction shows
-apply <<'S'
+# layout: three bands, two of them sharing an edge
+layout() { cat <<'S'
+band0_lo_freq=20
+band0_hi_freq=150
+band0_used=1
 band0_threshold=-34
 band0_ratio=4
 band0_range=-9
+band1_lo_freq=150
+band1_hi_freq=900
+band1_used=1
 band1_threshold=-32
 band1_ratio=3
 band1_range=-6
-band2_threshold=-30
-band2_ratio=2.5
-band2_range=-5
-band3_threshold=-38
-band3_ratio=3
-band3_range=-8
+band1_output_gain=0
+band2_lo_freq=3000
+band2_hi_freq=9000
+band2_used=1
+band2_threshold=-40
+band2_ratio=3
+band2_range=-8
+band2_output_gain=0
 S
-park
-shot overnight-mb-bands 3
+}
 
-xdotool mousemove 120 334 click 1; park       # select band 1 (control dot): threshold / range panel
-shot overnight-mb-band-range 2
+echo "capturing:"
+# Click empty places for bands, then drag an edge
+record overnight-mb-add-band 7
+sleep 0.4
+for x in 120 420 880; do xdotool mousemove $x 250; sleep 0.4; xdotool click 1; sleep 0.6; done
+xdotool key Escape; sleep 0.4
+drag 527 180 600 180 20
+drag 600 180 560 180 12
+endrec
+
+layout | apply
+park
+shot overnight-mb-bands 2
+xdotool mousemove 60 300 click 1; park       # select band 1
+shot overnight-mb-band-range 1.5
+xdotool key Escape; sleep 0.4
+
+# Hover the shared edge, put a band there, undo, take the two bands apart
+record mb-split 6
+xdotool mousemove 301 200; sleep 0.6; xdotool mousemove 283 66; sleep 0.7; xdotool click 1; sleep 1.3
+xdotool key ctrl+z; sleep 0.8
+xdotool mousemove 301 200; sleep 0.4; xdotool mousemove 301 66; sleep 0.5; xdotool click 1; sleep 0.6; park
+endrec
+xdotool key ctrl+z; sleep 0.4
+
+# Select two bands with a drag, then move both
+record mb-select 7
+sleep 0.3
+drag 640 420 1000 200 15                     # band 3
+xdotool keydown ctrl; xdotool mousemove 380 170; sleep 0.2; xdotool click 1; xdotool keyup ctrl; sleep 0.7
+drag 832 334 832 280 15
+sleep 0.4
+drag 832 280 870 280 15
+sleep 0.5
+endrec
+park
+shot mb-several-bands 0.5
+xdotool key Escape; sleep 0.4
+
+# Mid/side balance, only one of the two, free trigger range, slopes
+layout | apply
+apply <<'S'
+band2_ms_balance=6
+band2_stereo_link=100
+band2_ms_focus=60
+band2_sc_mode=1
+band2_sc_freq_lo=4500
+band2_sc_freq_hi=12000
+band2_lo_slope=1
+band2_hi_slope=5
+band2_adaptive=1
+S
+xdotool mousemove 780 250 click 1; sleep 0.3
+xdotool mousemove 914 180
+shot mb-band-panel 1
 echo "done"

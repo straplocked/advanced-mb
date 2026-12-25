@@ -385,11 +385,16 @@ void BandControlPanel::attachAll()
     updateTriggerRange();
 }
 
+float BandControlPanel::valueOf ( const juce::String& suffix ) const
+{
+    // Attachments may call before the APVTS has updated its raw values
+    const auto* param = processor.getAPVTS().getParameter ( ParameterIDs::bandParam ( primarySlot, suffix ) );
+    return param->convertFrom0to1 ( param->getValue() );
+}
+
 void BandControlPanel::updateStereoLink()
 {
-    auto& apvts = processor.getAPVTS();
-    const float link = apvts.getRawParameterValue ( ParameterIDs::bandParam ( primarySlot, BandID::stereoLink ) )->load();
-    const float focus = apvts.getRawParameterValue ( ParameterIDs::bandParam ( primarySlot, BandID::msFocus ) )->load();
+    const float link = valueOf ( BandID::stereoLink ), focus = valueOf ( BandID::msFocus );
     if ( std::abs ( focus ) > 0.05f )
         sideSelected = focus > 0.0f;
     if ( ! stereoLink.isMouseButtonDown() )
@@ -401,7 +406,7 @@ void BandControlPanel::updateStereoLink()
 
 void BandControlPanel::updateTriggerRange()
 {
-    triggerRange.setEnabled ( processor.getAPVTS().getRawParameterValue ( ParameterIDs::bandParam ( primarySlot, BandID::scMode ) )->load() > 0.5f );
+    triggerRange.setEnabled ( valueOf ( BandID::scMode ) > 0.5f );
     triggerRange.repaint();
 }
 
