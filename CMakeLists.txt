@@ -26,6 +26,9 @@ include(cmake/PlatformDefaults.cmake)
 # JUCE
 add_subdirectory(JUCE)
 
+# Shared code for the Advanced plugins (fonts, UI helpers, analyzer)
+add_subdirectory(libs/pfs-core)
+
 # CLAP support
 set(CLAP_JUCE_EXTENSIONS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/libs/clap-juce-extensions" CACHE STRING "")
 if(EXISTS "${CLAP_JUCE_EXTENSIONS_DIR}/CMakeLists.txt")
@@ -77,12 +80,6 @@ if(HAS_CLAP)
 endif()
 
 # --- Binary Data (fonts) ---
-juce_add_binary_data(AdvancedMBBinaryData SOURCES
-    resources/fonts/SpaceGrotesk-Medium.ttf
-    resources/fonts/SpaceGrotesk-Bold.ttf
-    resources/fonts/JetBrainsMono-Medium.ttf
-    resources/fonts/Audiowide-Regular.ttf
-)
 
 # --- Source Files ---
 file(GLOB_RECURSE SourceFiles CONFIGURE_DEPENDS
@@ -95,7 +92,8 @@ target_include_directories(AdvancedMB PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/sourc
 # --- JUCE Module Dependencies ---
 target_link_libraries(AdvancedMB
     PRIVATE
-        AdvancedMBBinaryData
+        pfs_core
+        pfs_core_fonts
         juce::juce_audio_utils
         juce::juce_audio_processors
         juce::juce_dsp

@@ -13,7 +13,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../LookAndFeel/ColourPalette.h"
-#include "../LookAndFeel/Fonts.h"
+#include <pfs_core/pfs_core.h>
 #include "../../presets/PresetManager.h"
 
 class AdvancedMBProcessor;

@@ -10,7 +10,7 @@
  */
 
 #include "BandControlPanel.h"
-#include "../LookAndFeel/Fonts.h"
+#include <pfs_core/pfs_core.h>
 
 //==============================================================================
 // Construction / destruction
@@ -107,7 +107,7 @@ BandControlPanel::BandControlPanel ( juce::AudioProcessorValueTreeState& vts )
     };
 
     // Band label ----------------------------------------------------------
-    bandLabel.setFont ( Fonts::getBold ( 14.0f ) );
+    bandLabel.setFont ( pfs::Fonts::getBold ( 14.0f ) );
     bandLabel.setColour ( juce::Label::textColourId, ColourPalette::textBright );
     bandLabel.setJustificationType ( juce::Justification::centredLeft );
     addAndMakeVisible ( bandLabel );
@@ -132,7 +132,7 @@ void BandControlPanel::configureKnob ( juce::Slider& knob, juce::Label& label,
     addAndMakeVisible ( knob );
 
     label.setText ( text, juce::dontSendNotification );
-    label.setFont ( Fonts::getBody ( 10.0f ) );
+    label.setFont ( pfs::Fonts::getBody ( 10.0f ) );
     label.setColour ( juce::Label::textColourId, ColourPalette::textDim );
     label.setJustificationType ( juce::Justification::centred );
     addAndMakeVisible ( label );
@@ -152,7 +152,7 @@ void BandControlPanel::configureSlider ( juce::Slider& slider, juce::Label& labe
     addAndMakeVisible ( slider );
 
     label.setText ( text, juce::dontSendNotification );
-    label.setFont ( Fonts::getBody ( 9.0f ) );
+    label.setFont ( pfs::Fonts::getBody ( 9.0f ) );
     label.setColour ( juce::Label::textColourId, ColourPalette::textDim );
     label.setJustificationType ( juce::Justification::centredRight );
     addAndMakeVisible ( label );
