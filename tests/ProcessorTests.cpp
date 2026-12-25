@@ -306,6 +306,68 @@ public:
     }
 };
 
+class MidiLearnTests : public juce::UnitTest
+{
+public:
+    MidiLearnTests() : juce::UnitTest ("MIDI learn", "AdvancedMB") {}
+
+    static void sendCC (AdvancedMBProcessor& p, int cc, int value)
+    {
+        juce::AudioBuffer<float> b (2, 256);
+        b.clear();
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::controllerEvent (1, cc, value), 10);
+        p.processBlock (b, midi);
+    }
+
+    static float value (AdvancedMBProcessor& p, const juce::String& id) { return p.getAPVTS().getParameter (id)->getValue(); }
+
+    void runTest() override
+    {
+        const auto threshold = ParameterIDs::bandParam (0, ParameterIDs::Band::threshold);
+        const auto mix = ParameterIDs::Global::mix;
+
+        beginTest ("A learned controller moves its control, and only that one");
+        AdvancedMBProcessor p;
+        expect (p.acceptsMidi());
+        p.getBandManager().addBand (1000.0f);
+        p.prepareToPlay (48000.0, 256);
+        const float mixBefore = value (p, mix);
+        sendCC (p, 20, 0);
+        expectEquals (value (p, mix), mixBefore, "not mapped yet");
+
+        auto& learn = p.getMIDILearnManager();
+        learn.startLearning (threshold);
+        sendCC (p, 20, 127);
+        expect (! learn.isLearning(), "learning ends with the first controller");
+        expectWithinAbsoluteError (value (p, threshold), 1.0f, 0.01f);
+        sendCC (p, 20, 0);
+        expectWithinAbsoluteError (value (p, threshold), 0.0f, 0.01f);
+        expectEquals (value (p, mix), mixBefore);
+
+        beginTest ("Mappings are saved with the session");
+        juce::MemoryBlock state;
+        p.getStateInformation (state);
+        AdvancedMBProcessor q;
+        q.setStateInformation (state.getData(), (int) state.getSize());
+        q.prepareToPlay (48000.0, 256);
+        expectEquals (q.getMIDILearnManager().getParamForCC (20), threshold);
+        sendCC (q, 20, 127);
+        expectWithinAbsoluteError (value (q, threshold), 1.0f, 0.01f);
+
+        beginTest ("A/B switching keeps the mappings");
+        p.swapAB();
+        p.getMIDILearnManager().assignCC (21, mix);
+        p.swapAB();
+        expectEquals (p.getMIDILearnManager().getParamForCC (20), threshold);
+        expectEquals (p.getMIDILearnManager().getParamForCC (21), mix);
+        p.getMIDILearnManager().clearAll();
+        p.swapAB();
+        expect (p.getMIDILearnManager().getAllMappings().empty());
+    }
+};
+
 static ProcessorTests processorTests;
+static MidiLearnTests midiLearnTests;
 static RegionSnapshotTests regionSnapshotTests;
 static PresetAndABTests presetAndABTests;

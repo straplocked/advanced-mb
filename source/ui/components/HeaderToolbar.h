@@ -34,6 +34,9 @@ public:
     /** Called when the help button is clicked. */
     std::function<void()> onHelpClicked;
 
+    /** Lights the MIDI button while it waits for a controller (editor timer). */
+    void updateMidiLearnButton();
+
 private:
     void presetChanged() override;
     void updatePresetName();
@@ -63,6 +66,7 @@ private:
     void setupFlatButton ( juce::TextButton& button, const juce::String& componentID,
                            juce::Colour textColour );
     void showSaveDialog();
+    void showMidiLearnMenu();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR ( HeaderToolbar )
 };
