@@ -24,7 +24,7 @@ namespace
     constexpr float kDotRadius = 7.0f;
     constexpr float kButtonWidth = 16.0f, kButtonHeight = 14.0f;
     constexpr float kButtonTop = 4.0f;
-    constexpr float kEdgeButtonTop = 42.0f;         // below the label of a threshold at 0 dBFS
+    constexpr float kEdgeButtonTop = 42.0f;
     constexpr float kScaleHeight = 16.0f;           // the frequency labels at the bottom
     constexpr juce::uint32 kHoldMs = 400;
 
@@ -723,6 +723,10 @@ std::optional<MultibandDisplay::EdgeButtons> MultibandDisplay::buttonsOf ( const
     const float width = b.shared ? 72.0f : 30.0f;
     const float x = frequencyToX ( edge.leftEdge ? band.leftFreqHz : band.rightFreqHz );
     b.all = { juce::jlimit ( 2.0f, juce::jmax ( 2.0f, static_cast<float> ( getWidth() ) - width - 2.0f ), x - width * 0.5f ), kEdgeButtonTop, width, 16.0f };
+    // Off the threshold labels, which sit at the right end of their bands
+    for ( const auto& label : thresholdLabels )
+        if ( ! label.isEmpty() && b.all.expanded ( 2.0f ).intersects ( label ) )
+            b.all.setY ( label.getBottom() + 5.0f );
     auto area = b.all;
     if ( b.shared )
     {
