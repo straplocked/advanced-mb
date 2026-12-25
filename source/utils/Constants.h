@@ -107,10 +107,10 @@ namespace Constants
     // Editor dimensions
     constexpr int kDefaultEditorWidth = 1100;
     constexpr int kDefaultEditorHeight = 660;
-    constexpr int kMinEditorWidth = 825;
+    constexpr int kMinEditorWidth = 860;
     constexpr int kMinEditorHeight = 560;
-    constexpr int kMaxEditorWidth = 2112;
-    constexpr int kMaxEditorHeight = 1188;
+    constexpr int kMaxEditorWidth = 3840;
+    constexpr int kMaxEditorHeight = 2160;
 
     // UI layout
     constexpr int kHeaderHeight = 36;
@@ -124,14 +124,12 @@ namespace Constants
     constexpr int kMeterWidth = kMeterSectionWidth;                             // backward compat alias
 
     // Floating popup panel
-    constexpr int kPopupPanelWidth           = 660;
-    constexpr int kPopupPanelHeight          = 148;
+    constexpr int kPopupPanelWidth           = 720;
+    constexpr int kPopupPanelHeight          = 178;
     constexpr int kPopupPanelBottomMargin    = 24;
     constexpr int kPopupCornerRadius         = 8;
     constexpr int kPopupAnimationMs          = 200;
     constexpr int kPopupHeaderHeight         = 28;
-    constexpr float kPopupMinWidthRatio      = 0.55f;
-    constexpr float kPopupMaxWidthRatio      = 0.70f;
 
     // FFT configuration
     constexpr int kFFTOrder = 12;

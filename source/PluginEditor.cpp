@@ -17,21 +17,24 @@ AdvancedMBEditor::AdvancedMBEditor ( AdvancedMBProcessor& p )
       processor ( p ),
       headerToolbar ( p ),
       clashMonitor ( p.getTrackLink() ),
+      multibandDisplay ( p ),
       clashPanel ( p.getTrackLink(), clashMonitor, ColourPalette::clashColours() ),
-      bandControlPanel ( p.getAPVTS() ),
-      bottomControlStrip ( p.getAPVTS() ),
+      bandControlPanel ( p ),
+      bottomControlStrip ( p ),
       presetBrowser ( p.getPresetManager() )
 {
     processor.editorOpened();
     setLookAndFeel ( &lookAndFeel );
 
-    multibandDisplay.setProcessor ( &p );
-    multibandDisplay.setBandManager ( &p.getBandManager() );
+    multibandDisplay.setComponentID ( "display.spectrum" );
 
     addAndMakeVisible ( headerToolbar );
     addAndMakeVisible ( multibandDisplay );
     addAndMakeVisible ( bottomControlStrip );
 
+    inputMeter.setComponentID ( "meter.input" );
+    outputMeter.setComponentID ( "meter.output" );
+    grMeter.setComponentID ( "meter.gr" );
     inputMeter.setLabel ( "In" );
     outputMeter.setLabel ( "Out" );
     grMeter.setLabel ( "GR" );
@@ -63,48 +66,35 @@ AdvancedMBEditor::AdvancedMBEditor ( AdvancedMBProcessor& p )
     // HelpOverlay covers the entire editor
     addChildComponent ( helpOverlay );
 
-    // When a band is clicked in the display, show its controls
-    multibandDisplay.onBandSelected = [this] ( int bandPosition )
+    // The panel follows the selection in the graph
+    multibandDisplay.onSelectionChanged = [this]
     {
-        auto& bm = processor.getBandManager();
-        const auto& bands = bm.getActiveBands();
-        if ( bandPosition >= 0 && bandPosition < static_cast<int> ( bands.size() ) )
+        const int slot = multibandDisplay.getPrimarySlot();
+        if ( slot < 0 )
         {
-            int slot = bands[bandPosition].slotIndex;
-            bandControlPanel.setSelectedPosition ( bandPosition );
-            bandControlPanel.setSelectedBand ( slot );
-            showBandControlPanel();
+            hideBandControlPanel();
+            return;
         }
+        bandControlPanel.setBands ( slot, multibandDisplay.getSelectedSlots() );
+        showBandControlPanel();
     };
+    bandControlPanel.onClose = [this] { multibandDisplay.selectSlot ( -1 ); };
+    bandControlPanel.onDelete = [this] { multibandDisplay.deleteSelectedBands(); };
 
-    // When a new band is created by clicking empty space
-    multibandDisplay.onBandCreated = [this] ( int bandPosition )
-    {
-        auto& bm = processor.getBandManager();
-        const auto& bands = bm.getActiveBands();
-        if ( bandPosition >= 0 && bandPosition < static_cast<int> ( bands.size() ) )
-        {
-            int slot = bands[bandPosition].slotIndex;
-            bandControlPanel.setSelectedPosition ( bandPosition );
-            bandControlPanel.setSelectedBand ( slot );
-            showBandControlPanel();
-        }
-    };
+    bottomControlStrip.onFreeze = [this] ( bool freeze ) { multibandDisplay.setFrozen ( freeze ); };
+    bottomControlStrip.isFrozen = [this] { return multibandDisplay.isFrozen(); };
 
-    // When the band control panel is closed, deselect the band
-    bandControlPanel.onClose = [this]
+    headerToolbar.onSizeChosen = [this] ( int width, int height )
     {
-        hideBandControlPanel();
-        multibandDisplay.setSelectedBand ( -1 );
-    };
-
-    // When the delete button is clicked on the band control panel
-    bandControlPanel.onDeleteBand = [this] ( int bandPosition )
-    {
-        processor.getBandManager().removeBand ( bandPosition );
-        hideBandControlPanel();
-        bandControlPanel.setSelectedBand ( -1 );
-        multibandDisplay.setSelectedBand ( -1 );
+        if ( width == 0 )
+            if ( const auto* screen = juce::Desktop::getInstance().getDisplays().getDisplayForRect ( getScreenBounds() ) )
+            {
+                // Room for the host's window frame
+                width = screen->userArea.getWidth() - 20;
+                height = screen->userArea.getHeight() - 80;
+            }
+        setSize ( juce::jlimit ( Constants::kMinEditorWidth, Constants::kMaxEditorWidth, width ),
+                  juce::jlimit ( Constants::kMinEditorHeight, Constants::kMaxEditorHeight, height ) );
     };
 
     // Clicking preset name toggles preset browser
@@ -122,10 +112,13 @@ AdvancedMBEditor::AdvancedMBEditor ( AdvancedMBProcessor& p )
             helpOverlay.toFront ( false );
     };
 
-    setSize ( Constants::kDefaultEditorWidth, Constants::kDefaultEditorHeight );
     setResizable ( true, true );
     setResizeLimits ( Constants::kMinEditorWidth,  Constants::kMinEditorHeight,
                       Constants::kMaxEditorWidth,  Constants::kMaxEditorHeight );
+    const auto& view = processor.getViewSettings();
+    setSize ( view.width > 0 ? view.width.load() : Constants::kDefaultEditorWidth,
+              view.height > 0 ? view.height.load() : Constants::kDefaultEditorHeight );
+    sizeIsSaved = true;
 
     startTimerHz ( Constants::kUITimerHz );
 }
@@ -144,6 +137,11 @@ void AdvancedMBEditor::paint ( juce::Graphics& g )
 
 void AdvancedMBEditor::resized()
 {
+    if ( sizeIsSaved )
+    {
+        processor.getViewSettings().width = getWidth();
+        processor.getViewSettings().height = getHeight();
+    }
     auto bounds = getLocalBounds();
 
     // Header toolbar across the top
@@ -204,15 +202,20 @@ void AdvancedMBEditor::showClashPanel ( bool show )
 
 bool AdvancedMBEditor::selectSlot ( int slot )
 {
-    const auto& bands = processor.getBandManager().getActiveBands();
-    for ( int i = 0; i < static_cast<int> ( bands.size() ); ++i )
-    {
-        if ( bands[static_cast<size_t> ( i )].slotIndex != slot )
-            continue;
-        multibandDisplay.setSelectedBand ( i );
-        multibandDisplay.onBandSelected ( i );
-        return true;
-    }
+    if ( processor.getBandManager().getPositionOfSlot ( slot ) < 0 )
+        return false;
+    multibandDisplay.selectSlot ( slot );
+    return true;
+}
+
+bool AdvancedMBEditor::keyPressed ( const juce::KeyPress& key )
+{
+    // JUCE offers keys that no child used to the editor
+    using juce::ModifierKeys;
+    if ( key == juce::KeyPress ( 'z', ModifierKeys::commandModifier, 0 ) )
+        return processor.getUndoManager().undo();
+    if ( key == juce::KeyPress ( 'z', ModifierKeys::commandModifier | ModifierKeys::shiftModifier, 0 ) )
+        return processor.getUndoManager().redo();
     return false;
 }
 
@@ -289,6 +292,5 @@ void AdvancedMBEditor::timerCallback()
                             frame.globalGR, frame.globalGR );
     }
 
-    headerToolbar.updateMidiLearnButton();
-    multibandDisplay.repaint();
+    headerToolbar.updateButtons();
 }
