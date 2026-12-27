@@ -117,18 +117,11 @@ void HeaderToolbar::showSaveMenu()
 
 void HeaderToolbar::showViewMenu()
 {
-    juce::Component::SafePointer<HeaderToolbar> safe ( this );
     juce::PopupMenu menu;
-    const auto size = [&] ( const juce::String& name, int w, int h )
-    {
-        menu.addItem ( name, [safe, w, h] { if ( safe != nullptr && safe->onSizeChosen ) safe->onSizeChosen ( w, h ); } );
-    };
-    menu.addSectionHeader ( "Window size" );
-    size ( "Small", Constants::kMinEditorWidth, Constants::kMinEditorHeight );
-    size ( "Medium", Constants::kDefaultEditorWidth, Constants::kDefaultEditorHeight );
-    size ( "Large", 1440, 860 );
-    size ( "Fill the screen", 0, 0 );
-    menu.showMenuAsync ( juce::PopupMenu::Options().withTargetComponent ( &viewButton ) );
+    menu.setLookAndFeel ( &getLookAndFeel() );
+    if ( addViewItems )
+        addViewItems ( menu );
+    menu.showMenuAsync ( juce::PopupMenu::Options().withTargetComponent ( &viewButton ).withDeletionCheck ( *this ) );
 }
 
 void HeaderToolbar::updateMidiLearnButton()

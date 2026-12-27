@@ -32,7 +32,7 @@ Advanced MB is part of a family of sibling plugins: **advanced-eq**, **advanced-
 - MIDI Learn for CC mapping
 - Undo and redo of everything, bands included; A/B comparison that is saved with the session
 - Track clashes: shows where this track and others with an Advanced plugin mask each other, and adds a band there (fixed cut, or ducking from the sidechain)
-- Type any value, notes included ("A4", "2x"); zoom into the frequency scale; window sizes up to the whole screen
+- Type any value, notes included ("A4", "2x"); zoom into the frequency scale; window sizes up to the whole screen; text and controls up to twice as big
 
 ## Screenshots
 
@@ -60,6 +60,18 @@ Captured headless from the real editor and processor (a synthetic drum loop over
 | Frequency scale | sideways: move, up/down or wheel: zoom, double-click: all of it |
 | Knobs, sliders | Shift: fine, double-click: type, Cmd/Ctrl-click: default, right-click: MIDI learn; Alt on Output: also turns Mid/Side the other way |
 | Keys | arrows: level and frequency, Tab: next band, Enter: type the frequency, Delete, Esc, Cmd/Ctrl+A, Cmd/Ctrl+Z, Shift+Cmd/Ctrl+Z |
+
+## Window and text size
+
+The **View** button in the header opens the sizes of the window (Small, Medium, Large, Fill the screen) and **Text and controls**,
+which draws everything bigger, from 100 to 200 %, in the same layout.
+
+- The window size is saved with the session. The text size is one setting for all Advanced plugins
+  on this computer; windows that are already open follow when they are opened again.
+- A size that would not fit on the screen is greyed out. On a smaller screen the window opens with
+  the largest one that fits, and the setting stays.
+
+![The View menu, and the window with bigger text and controls](docs/images/text-size.png)
 
 ## Plugin Formats
 

@@ -32,8 +32,8 @@ public:
     /** Called when the help button is clicked. */
     std::function<void()> onHelpClicked;
 
-    /** Asks the editor for a size. 0 x 0: as large as the screen allows. */
-    std::function<void ( int, int )> onSizeChosen;
+    /** The editor fills the View menu. */
+    std::function<void ( juce::PopupMenu& )> addViewItems;
 
     /** Keeps the buttons in step with the processor (editor timer). */
     void updateButtons();

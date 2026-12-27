@@ -13,7 +13,7 @@
 #include "ui/LookAndFeel/ColourPalette.h"
 
 AdvancedMBEditor::AdvancedMBEditor ( AdvancedMBProcessor& p )
-    : AudioProcessorEditor ( &p ),
+    : ScaledEditor ( p ),
       processor ( p ),
       headerToolbar ( p ),
       clashMonitor ( p.getTrackLink() ),
@@ -28,9 +28,9 @@ AdvancedMBEditor::AdvancedMBEditor ( AdvancedMBProcessor& p )
 
     multibandDisplay.setComponentID ( "display.spectrum" );
 
-    addAndMakeVisible ( headerToolbar );
-    addAndMakeVisible ( multibandDisplay );
-    addAndMakeVisible ( bottomControlStrip );
+    content.addAndMakeVisible ( headerToolbar );
+    content.addAndMakeVisible ( multibandDisplay );
+    content.addAndMakeVisible ( bottomControlStrip );
 
     inputMeter.setComponentID ( "meter.input" );
     outputMeter.setComponentID ( "meter.output" );
@@ -40,18 +40,18 @@ AdvancedMBEditor::AdvancedMBEditor ( AdvancedMBProcessor& p )
     grMeter.setLabel ( "GR" );
     grMeter.setMeterMode ( LevelMeterComponent::MeterMode::GainReduction );
 
-    addAndMakeVisible ( inputMeter );
-    addAndMakeVisible ( outputMeter );
-    addAndMakeVisible ( grMeter );
+    content.addAndMakeVisible ( inputMeter );
+    content.addAndMakeVisible ( outputMeter );
+    content.addAndMakeVisible ( grMeter );
 
     // BandControlPanel is a floating overlay (child, not always visible)
-    addChildComponent ( bandControlPanel );
+    content.addChildComponent ( bandControlPanel );
 
     // PresetBrowserPanel overlays the right side of the display
-    addChildComponent ( presetBrowser );
+    content.addChildComponent ( presetBrowser );
 
     // Track clash panel, to the right of the display
-    addChildComponent ( clashPanel );
+    content.addChildComponent ( clashPanel );
     multibandDisplay.setClashMonitor ( &clashMonitor );
     multibandDisplay.getSelectedClash = [this] { return clashPanel.getSelected(); };
     bottomControlStrip.onClashClicked = [this] { showClashPanel ( ! clashPanel.isVisible() ); };
@@ -64,7 +64,7 @@ AdvancedMBEditor::AdvancedMBEditor ( AdvancedMBProcessor& p )
     };
 
     // HelpOverlay covers the entire editor
-    addChildComponent ( helpOverlay );
+    content.addChildComponent ( helpOverlay );
 
     // The panel follows the selection in the graph
     multibandDisplay.onSelectionChanged = [this]
@@ -84,24 +84,18 @@ AdvancedMBEditor::AdvancedMBEditor ( AdvancedMBProcessor& p )
     bottomControlStrip.onFreeze = [this] ( bool freeze ) { multibandDisplay.setFrozen ( freeze ); };
     bottomControlStrip.isFrozen = [this] { return multibandDisplay.isFrozen(); };
 
-    headerToolbar.onSizeChosen = [this] ( int width, int height )
+    headerToolbar.addViewItems = [this] ( juce::PopupMenu& menu )
     {
-        if ( width == 0 )
-            if ( const auto* screen = juce::Desktop::getInstance().getDisplays().getDisplayForRect ( getScreenBounds() ) )
-            {
-                // Room for the host's window frame
-                width = screen->userBounds.getWidth() - 20;
-                height = screen->userBounds.getHeight() - 80;
-            }
-        setSize ( juce::jlimit ( Constants::kMinEditorWidth, Constants::kMaxEditorWidth, width ),
-                  juce::jlimit ( Constants::kMinEditorHeight, Constants::kMaxEditorHeight, height ) );
+        addViewItems ( menu, { { "Small", Constants::kMinEditorWidth, Constants::kMinEditorHeight },
+                               { "Medium", Constants::kDefaultEditorWidth, Constants::kDefaultEditorHeight },
+                               { "Large", 1440, 860 } } );
     };
 
     // Clicking preset name toggles preset browser
     headerToolbar.onPresetNameClicked = [this]
     {
         presetBrowser.setVisible ( ! presetBrowser.isVisible() );
-        resized();
+        layoutContent();
     };
     onPresetFiles = [this] ( const juce::StringArray& files )
     {
@@ -119,10 +113,10 @@ AdvancedMBEditor::AdvancedMBEditor ( AdvancedMBProcessor& p )
     };
 
     setResizable ( true, true );
-    setResizeLimits ( Constants::kMinEditorWidth,  Constants::kMinEditorHeight,
-                      Constants::kMaxEditorWidth,  Constants::kMaxEditorHeight );
+    setContentLimits ( Constants::kMinEditorWidth,  Constants::kMinEditorHeight,
+                       Constants::kMaxEditorWidth,  Constants::kMaxEditorHeight );
     const auto& view = processor.getViewSettings();
-    setSize ( view.width > 0 ? view.width.load() : Constants::kDefaultEditorWidth,
+    setContentSize ( view.width > 0 ? view.width.load() : Constants::kDefaultEditorWidth,
               view.height > 0 ? view.height.load() : Constants::kDefaultEditorHeight );
     sizeIsSaved = true;
 
@@ -136,19 +130,19 @@ AdvancedMBEditor::~AdvancedMBEditor()
     setLookAndFeel ( nullptr );
 }
 
-void AdvancedMBEditor::paint ( juce::Graphics& g )
+void AdvancedMBEditor::paintContent ( juce::Graphics& g )
 {
     g.fillAll ( ColourPalette::background );
 }
 
-void AdvancedMBEditor::resized()
+void AdvancedMBEditor::layoutContent()
 {
     if ( sizeIsSaved )
     {
-        processor.getViewSettings().width = getWidth();
-        processor.getViewSettings().height = getHeight();
+        processor.getViewSettings().width = getChosenSize().x;
+        processor.getViewSettings().height = getChosenSize().y;
     }
-    auto bounds = getLocalBounds();
+    auto bounds = content.getLocalBounds();
 
     // Header toolbar across the top
     headerToolbar.setBounds ( bounds.removeFromTop ( Constants::kHeaderHeight ) );
@@ -192,7 +186,7 @@ void AdvancedMBEditor::resized()
     }
 
     // Help overlay covers everything
-    helpOverlay.setBounds ( getLocalBounds() );
+    helpOverlay.setBounds ( content.getLocalBounds() );
     helpOverlay.toFront ( false );
 }
 
@@ -203,7 +197,7 @@ void AdvancedMBEditor::showClashPanel ( bool show )
         processor.getTrackLink().setShownOnGraph ( true );
     clashPanel.setVisible ( show );
     bottomControlStrip.setClashPanelOpen ( show );
-    resized();
+    layoutContent();
 }
 
 bool AdvancedMBEditor::selectSlot ( int slot )
