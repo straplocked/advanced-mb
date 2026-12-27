@@ -18,12 +18,10 @@
 
 class AdvancedMBProcessor;
 
-class HeaderToolbar : public juce::Component,
-                      private PresetManager::Listener
+class HeaderToolbar : public juce::Component
 {
 public:
     explicit HeaderToolbar ( AdvancedMBProcessor& processor );
-    ~HeaderToolbar() override;
 
     void paint ( juce::Graphics& g ) override;
     void resized() override;
@@ -41,11 +39,9 @@ public:
     void updateButtons();
 
 private:
-    void presetChanged() override;
-    void updatePresetName();
-
     AdvancedMBProcessor& processor;
     PresetManager& presetManager;
+    pfs::PresetActions presetActions { presetManager, *this };
 
     // Undo / Redo (Unicode icon buttons)
     juce::TextButton undoButton { juce::String::charToString ( 0x21A9 ) };
@@ -74,7 +70,6 @@ private:
     void setupFlatButton ( juce::TextButton& button, const juce::String& componentID,
                            juce::Colour textColour );
     void updateMidiLearnButton();
-    void showSaveDialog();
     void showSaveMenu();
     void showViewMenu();
     void showMidiLearnMenu();

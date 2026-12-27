@@ -16,8 +16,6 @@ HeaderToolbar::HeaderToolbar ( AdvancedMBProcessor& p )
     : processor ( p ),
       presetManager ( p.getPresetManager() )
 {
-    presetManager.addListener ( this );
-
     // ========================= Undo / Redo =========================
     setupFlatButton ( undoButton, "header.undo", ColourPalette::textDim );
     undoButton.onClick = [this] { processor.getUndoManager().undo(); };
@@ -27,10 +25,10 @@ HeaderToolbar::HeaderToolbar ( AdvancedMBProcessor& p )
 
     // ========================= Preset navigation =========================
     setupFlatButton ( prevButton, "header.prevPreset", ColourPalette::textDim );
-    prevButton.onClick = [this] { presetManager.loadPreviousPreset(); };
+    prevButton.onClick = [this] { presetManager.previousPreset(); };
 
     setupFlatButton ( nextButton, "header.nextPreset", ColourPalette::textDim );
-    nextButton.onClick = [this] { presetManager.loadNextPreset(); };
+    nextButton.onClick = [this] { presetManager.nextPreset(); };
 
     presetNameButton.setComponentID ( "header.presetName" );
     presetNameButton.setColour ( juce::TextButton::buttonColourId, juce::Colours::transparentBlack );
@@ -92,23 +90,8 @@ HeaderToolbar::HeaderToolbar ( AdvancedMBProcessor& p )
             onHelpClicked();
     };
 
-    updatePresetName();
+    presetActions.onTitleChange ( [this] ( const juce::String& title ) { presetNameButton.setButtonText ( title ); } );
     updateButtons();
-}
-
-HeaderToolbar::~HeaderToolbar()
-{
-    presetManager.removeListener ( this );
-}
-
-void HeaderToolbar::presetChanged()
-{
-    updatePresetName();
-}
-
-void HeaderToolbar::updatePresetName()
-{
-    presetNameButton.setButtonText ( presetManager.getCurrentPresetName() );
 }
 
 void HeaderToolbar::updateButtons()
@@ -124,20 +107,12 @@ void HeaderToolbar::updateButtons()
 
 void HeaderToolbar::showSaveMenu()
 {
-    juce::Component::SafePointer<HeaderToolbar> safe ( this );
-    const auto item = [safe] ( juce::PopupMenu& menu, const juce::String& text, std::function<void ( HeaderToolbar& )> action, bool enabled = true )
-    {
-        menu.addItem ( text, enabled, false, [safe, action = std::move ( action )] { if ( safe != nullptr ) action ( *safe ); } );
-    };
     juce::PopupMenu menu;
-    item ( menu, "Save preset...", [] ( HeaderToolbar& h ) { h.showSaveDialog(); } );
+    menu.setLookAndFeel ( &getLookAndFeel() );
+    presetActions.addMenuItems ( menu );
     menu.addSeparator();
-    item ( menu, "Copy settings", [] ( HeaderToolbar& h ) { h.presetManager.copySettings(); } );
-    item ( menu, "Paste settings", [] ( HeaderToolbar& h ) { h.presetManager.pasteSettings(); } );
-    menu.addSeparator();
-    item ( menu, "Start new instances with these settings", [] ( HeaderToolbar& h ) { h.presetManager.saveUserDefault(); } );
-    item ( menu, "Start new instances empty", [] ( HeaderToolbar& h ) { h.presetManager.clearUserDefault(); }, presetManager.hasUserDefault() );
-    menu.showMenuAsync ( juce::PopupMenu::Options().withTargetComponent ( &saveButton ) );
+    presetActions.addSettingsItems ( menu );
+    menu.showMenuAsync ( juce::PopupMenu::Options().withTargetComponent ( &saveButton ).withDeletionCheck ( *this ) );
 }
 
 void HeaderToolbar::showViewMenu()
@@ -222,30 +197,6 @@ void HeaderToolbar::showMidiLearnMenu()
     } );
 
     menu.showMenuAsync ( juce::PopupMenu::Options().withTargetComponent ( &midiLearnButton ) );
-}
-
-void HeaderToolbar::showSaveDialog()
-{
-    auto callback = [this] ( int result, const juce::String& name )
-    {
-        if ( result == 1 && name.isNotEmpty() )
-            presetManager.saveCurrentAsPreset ( name );
-    };
-
-    auto* alertWindow = new juce::AlertWindow ( "Save Preset", "Enter preset name:",
-                                                 juce::MessageBoxIconType::NoIcon );
-    alertWindow->addTextEditor ( "name", presetManager.getCurrentPresetName(), "Preset Name:" );
-    alertWindow->addButton ( "Save", 1 );
-    alertWindow->addButton ( "Cancel", 0 );
-
-    alertWindow->enterModalState ( true,
-        juce::ModalCallbackFunction::create ( [alertWindow, callback] ( int result )
-        {
-            juce::String name = alertWindow->getTextEditorContents ( "name" );
-            callback ( result, name );
-            delete alertWindow;
-        } ),
-        false );
 }
 
 void HeaderToolbar::paint ( juce::Graphics& g )

@@ -525,7 +525,7 @@ public:
             set (p, 0, BP::solo, 1.0f);
             p.getUndoManager().clearUndoHistory();
 
-            pm.loadPreset (pm.getPresetList()[0]);
+            pm.applyPreset (0);
             expectEquals (get (p, GP::oversample), 2.0f);
             expectEquals (get (p, GP::analyzerMode), 1.0f);
             expectWithinAbsoluteError (get (p, GP::inputGain), 0.0f, 0.001f);

@@ -3,6 +3,7 @@
  * Copyright (C) 2024-2026 Advanced MB contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
+#include <pfs_test/Presets.h>
 #include <juce_core/juce_core.h>
 #include <juce_events/juce_events.h>
 #include <iostream>
@@ -10,6 +11,7 @@
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
+    const pfs::test::TemporaryPresetFolder presets;
 
     juce::UnitTestRunner runner;
     runner.setAssertOnFailure (false);
