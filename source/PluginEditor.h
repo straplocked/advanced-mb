@@ -23,6 +23,7 @@
 #include "utils/Constants.h"
 
 class AdvancedMBEditor : public juce::AudioProcessorEditor,
+                         public pfs::PresetDropTarget,
                          private juce::Timer
 {
 public:

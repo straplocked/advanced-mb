@@ -1,0 +1,16 @@
+name: Retry
+
+# Starts a build again when GitHub had no machine for it (see the called workflow)
+
+on:
+  workflow_run:
+    workflows: ["Build"]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  retry:
+    uses: straplocked/pfs-core/.github/workflows/retry-no-runner.yml@main

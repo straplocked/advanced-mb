@@ -103,6 +103,12 @@ AdvancedMBEditor::AdvancedMBEditor ( AdvancedMBProcessor& p )
         presetBrowser.setVisible ( ! presetBrowser.isVisible() );
         resized();
     };
+    onPresetFiles = [this] ( const juce::StringArray& files )
+    {
+        if ( ! presetBrowser.isVisible() )
+            headerToolbar.onPresetNameClicked();
+        presetBrowser.importFiles ( files );
+    };
 
     // Help button toggles help overlay
     headerToolbar.onHelpClicked = [this]

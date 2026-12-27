@@ -39,7 +39,7 @@ inline juce::String getHelpText ( const juce::String& componentID )
         { "header.redo",         "Redo \xe2\x80\x94 re-applies the last undone change (Cmd/Ctrl+Shift+Z)." },
         { "header.abToggle", "A/B Compare \xe2\x80\x94 switches between two sets of settings. Both are saved with the session." },
         { "header.abCopy", "Copy \xe2\x80\x94 copies what you hear to the other set of A/B." },
-        { "header.savePreset", "Save \xe2\x80\x94 saves a preset, copies and pastes settings between instances, or sets what new instances start with." },
+        { "header.savePreset", "Presets \xe2\x80\x94 save, rename, import and export presets, copy and paste settings, or choose what new instances start with. You can also drop preset files on the window." },
         { "header.bypass", "Bypass \xe2\x80\x94 passes the input through, at the same delay. The host's own bypass works it, too." },
         { "header.view", "View \xe2\x80\x94 window sizes. The size is saved with the session." },
         { "header.midiLearn",    "MIDI Learn \xe2\x80\x94 maps a MIDI controller to a control. Click, pick the control, then move the controller." },

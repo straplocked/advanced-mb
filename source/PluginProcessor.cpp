@@ -215,6 +215,7 @@ void AdvancedMBProcessor::getStateInformation ( juce::MemoryBlock& destData )
     auto state = apvts.copyState();
     bandManager.writeToState ( state );
     midiLearnManager.saveToState ( state );
+    presetManager.writeSelection ( state );
     state.appendChild ( trackLink.toValueTree(), nullptr );
 
     juce::ValueTree viewTree ( "View" );
@@ -271,7 +272,11 @@ void AdvancedMBProcessor::setStateInformation ( const void* data, int sizeInByte
         otherSlot = slots.getChild ( 0 ).createCopy();
     }
 
+    const auto selected = state.getChildWithName ( "CurrentPreset" ).createCopy();     // replaceParameters() drops it
     replaceParameters ( state );
+    if ( selected.isValid() )
+        state.appendChild ( selected, nullptr );
+    presetManager.readSelection ( state );
 }
 
 /** Takes over the parameters of a saved state, and nothing else from it. */

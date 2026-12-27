@@ -21,11 +21,11 @@ namespace detail
 
 /** Preset browser: the shared pfs::PresetBrowserPanel with this plugin's colours. */
 class PresetBrowserPanel : private detail::PresetBrowserStore,
-                           public pfs::PresetBrowserPanel<PresetManager>
+                           public pfs::PresetBrowserPanel
 {
 public:
     explicit PresetBrowserPanel (PresetManager& pm)
-        : pfs::PresetBrowserPanel<PresetManager> (pm, ownedMetadataStore, makeStyle())
+        : pfs::PresetBrowserPanel (pm, ownedMetadataStore, makeStyle())
     {
     }
 

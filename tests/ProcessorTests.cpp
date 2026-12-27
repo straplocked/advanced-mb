@@ -3,6 +3,7 @@
  * Copyright (C) 2024-2026 Advanced MB contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
+#include <pfs_test/Presets.h>
 #include "TestHelpers.h"
 #include "PluginProcessor.h"
 #include <thread>
@@ -186,13 +187,12 @@ public:
         {
             AdvancedMBProcessor proc;
             auto& pm = proc.getPresetManager();
-            for (auto& name : pm.getPresetList())
+            for (int preset = 0; preset < (int) pm.getAllPresets().size(); ++preset)
             {
-                pm.loadPreset (name);
+                pm.applyPreset (preset);
+                const auto name = pm.getCurrentPresetName();
                 const int expected = juce::roundToInt (plain (proc, ParameterIDs::Global::numBands));
                 const auto& bands = proc.getBandManager().getActiveBands();
-                if (pm.getCurrentPresetName() != name)
-                    continue; // user presets of the machine running the test
                 expectEquals ((int) bands.size(), expected, "preset '" + name + "' band count");
                 for (size_t i = 1; i < bands.size(); ++i)
                     expect (bands[i].leftFreqHz >= bands[i - 1].rightFreqHz - 0.01f, "bands must be ordered");
@@ -208,7 +208,7 @@ public:
                     prm->setValueNotifyingHost (1.0f);
             if (auto* prm = proc.getAPVTS().getParameter ("band0_lookahead"))
                 prm->setValueNotifyingHost (1.0f);
-            pm.loadPreset (pm.getPresetList()[0]);
+            pm.applyPreset (0);
             for (auto* id : { "band0_audition", "band0_sc_external", "band1_audition", "band0_lookahead" })
                 if (auto* prm = proc.getAPVTS().getParameter (id))
                     expectEquals (prm->getValue(), prm->getDefaultValue(), juce::String (id) + " reset by factory preset");
@@ -216,19 +216,18 @@ public:
 
         beginTest ("User preset files restore bands as well as parameters");
         {
-            auto file = juce::File::createTempFile (".xml");
+            const pfs::test::TemporaryPresetFolder folder;
             AdvancedMBProcessor a;
             a.getBandManager().addBand (300.0f);
             a.getBandManager().addBand (5000.0f);
             a.getAPVTS().getParameter ("band0_threshold")->setValueNotifyingHost (0.25f);
-            a.getPresetManager().saveStateToFile (file);
+            expect (a.getPresetManager().saveCurrentAsPreset ("Two bands"));
 
             AdvancedMBProcessor b;
-            expect (b.getPresetManager().loadStateFromFile (file));
+            b.getPresetManager().applyPreset (b.getPresetManager().findUserPreset ("Two bands"));
             expectEquals ((int) b.getBandManager().getActiveBands().size(), 2);
             expectEquals (b.getBandManager().getNumRegionsAtomic(), a.getBandManager().getNumRegionsAtomic());
             expectWithinAbsoluteError (b.getAPVTS().getParameter ("band0_threshold")->getValue(), 0.25f, 1.0e-4f);
-            file.deleteFile();
         }
 
         beginTest ("A/B switches between two independent states");

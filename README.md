@@ -23,7 +23,8 @@ Advanced MB is part of a family of sibling plugins: **advanced-eq**, **advanced-
 - Solo and mute per band (hold: only for a moment)
 - Full spectrum analyzer (pre, post, or both)
 - Per-band gain reduction metering
-- 15 factory presets across Mastering, Mixing, Creative, and Starting Points categories
+- 58 factory presets for vocals, talk and comedy, drums, guitars, bass, synths, jams, buses and mastering, each with a hint
+- Your own presets: save, rename, export one or all to a single file, import by drag and drop
 - Stereo and Mid/Side processing with adjustable stereo link per band, mid only or side only, and a mid/side balance
 - Band presets, and your own settings for new bands and new instances
 - Input and output level and balance, bypass as a host parameter
@@ -181,7 +182,7 @@ advanced-mb-compressor/
 │   │   └── MultibandParameterAttachment
 │   ├── presets/
 │   │   ├── PresetManager           # Save/load/factory presets
-│   │   └── FactoryPresets          # 15 built-in presets
+│   │   └── FactoryPresets          # 58 built-in presets
 │   ├── midi/
 │   │   └── MIDILearnManager        # CC-to-parameter mapping
 │   ├── ui/
