@@ -16,26 +16,38 @@
 #include "../LookAndFeel/ColourPalette.h"
 #include <pfs_core/pfs_core.h>
 #include "../../parameters/ParameterIDs.h"
+#include "ParamSlider.h"
+
+class AdvancedMBProcessor;
 
 /**
  * @brief Compact global controls strip at the bottom of the editor.
  *
- * Single-row, 28px tall inline text strip inspired by FabFilter Pro-MB.
- * [Dynamic Phase] [Oversampling: Off] [Analyzer: Pre+Post] | [Mix 100%] [Output 0.0 dB]
+ * Single-row, 28px tall inline text strip.
+ * [Dynamic Phase] [Oversampling] [Lookahead] [Analyzer] [...] [Clashes] | [Mix] [Output] [I/O]
  */
 class BottomControlStrip : public juce::Component
 {
 public:
-    explicit BottomControlStrip ( juce::AudioProcessorValueTreeState& apvts );
+    explicit BottomControlStrip ( AdvancedMBProcessor& processor );
     ~BottomControlStrip() override;
 
     void paint ( juce::Graphics& g ) override;
     void resized() override;
 
     std::function<void()> onClashClicked;
+
+    /** Stops and restarts the spectrum; the strip shows which. */
+    std::function<void ( bool )> onFreeze;
+    std::function<bool()> isFrozen;
+
     void setClashPanelOpen ( bool open ) { clashButton.setToggleState ( open, juce::dontSendNotification ); }
 
 private:
+    void showAnalyzerMenu();
+    void showLevels();
+
+    AdvancedMBProcessor& processor;
     juce::AudioProcessorValueTreeState& apvts;
 
     // Inline combo boxes
@@ -44,6 +56,9 @@ private:
     juce::ComboBox analyzerModeCombo;
 
     juce::TextButton clashButton { "Clashes" };
+    juce::TextButton lookaheadButton { "Lookahead" };
+    juce::TextButton analyzerButton { juce::String::charToString ( 0x2026 ) };
+    juce::TextButton levelsButton { "I/O" };
 
     // Prefix labels
     juce::Label oversamplingLabel;
@@ -52,15 +67,14 @@ private:
     juce::Label mixLabel;
 
     // Interactive sliders (LinearBar, transparent = text only)
-    juce::Slider globalOutputSlider;
-    juce::Slider mixSlider;
+    ParamSlider globalOutputSlider;
+    ParamSlider mixSlider;
 
     // APVTS Attachments
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> processingModeAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> oversamplingAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> analyzerModeAttach;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>   globalOutputAttach;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>   mixAttach;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> lookaheadAttach;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR ( BottomControlStrip )
 };

@@ -15,7 +15,7 @@
 #include "../dsp/BandManager.h"
 #include "../parameters/ParameterIDs.h"
 #include "../utils/Constants.h"
-#include <array>
+#include <functional>
 #include <vector>
 
 /**
@@ -39,8 +39,10 @@ public:
 
     explicit PresetManager ( juce::AudioProcessorValueTreeState& apvts );
 
-    /** Bands live outside the APVTS; presets must save/restore them too. */
     void setBandManager ( BandManager* bm ) { bandManager = bm; }
+
+    /** Runs changes so that they are one undo step (set by the processor). */
+    void setUndoableChangeHandler ( std::function<void ( const std::function<void()>& )> h ) { undoableChange = std::move ( h ); }
 
     //==============================================================================
     // String-based navigation (legacy API)
@@ -95,6 +97,35 @@ public:
     void saveStateToFile ( const juce::File& file );
     bool loadStateFromFile ( const juce::File& file );
 
+    //==============================================================================
+    // Settings of the session or the screen (oversampling, analyzer, solo, bypass
+    // and so on) are not part of a sound: presets and pasted settings leave them.
+
+    static bool isGlobal ( const juce::String& parameterID );
+
+    void copySettings() const;
+    bool pasteSettings();
+
+    /** Settings that new instances start with. */
+    bool saveUserDefault() const;
+    void clearUserDefault() const;
+    bool hasUserDefault() const;
+    void applyUserDefault();
+
+    //==============================================================================
+    // Presets for one band: everything but its place in the spectrum. The one
+    // called "Default" is what new bands start with.
+
+    static constexpr const char* kDefaultBandPreset = "Default";
+
+    juce::StringArray getBandPresets() const;
+    bool saveBandPreset ( int slot, const juce::String& name ) const;
+    bool applyBandPreset ( int slot, const juce::String& name );
+    void deleteBandPreset ( const juce::String& name ) const;
+
+    /** Copies the settings of one band to another. */
+    void copyBand ( int fromSlot, int toSlot );
+
 private:
     juce::AudioProcessorValueTreeState& apvts;
     BandManager* bandManager = nullptr;
@@ -107,6 +138,16 @@ private:
     void rebuildPresetList();
     void applyFactoryPresetValues ( const juce::String& name );
     void notifyListeners();
+
+    void asOneStep ( const std::function<void()>& change );
+    void setParameter ( const juce::String& id, float value );
+    void resetToDefaults ( bool withGlobals );
+    juce::ValueTree currentState() const;
+    bool applyState ( const juce::ValueTree& state, bool withGlobals );
+    juce::File getUserDefaultFile() const;
+    juce::File getBandPresetFile ( const juce::String& name ) const;
+
+    std::function<void ( const std::function<void()>& )> undoableChange;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR ( PresetManager )
 };

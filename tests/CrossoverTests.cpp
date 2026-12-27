@@ -23,7 +23,7 @@ public:
     {
         CrossoverFilterBank bank;
         bank.prepare (sr, kFFTSize, 1);
-        bank.configure (numBands, freqs.data(), slope);
+        bank.configure (numBands, freqs.data(), allSlopes (slope).data());
 
         juce::AudioBuffer<float> in (1, kFFTSize);
         in.clear();
@@ -129,7 +129,7 @@ public:
             bank.prepare (sr, 256, 1);
             float f1[] = { 500.0f };
             float f2[] = { 520.0f };
-            bank.configure (2, f1, 3);
+            bank.configure (2, f1, allSlopes (3).data());
 
             std::array<juce::AudioBuffer<float>, Constants::kMaxRegions> outs;
             for (auto& o : outs) o.setSize (1, 256);
@@ -141,7 +141,7 @@ public:
             {
                 for (int i = 0; i < 256; ++i, ++n)
                     in.setSample (0, i, std::sin (2.0f * juce::MathConstants<float>::pi * 200.0f * (float) n / (float) sr));
-                bank.configure (2, (block > 20 && (block % 2)) ? f2 : f1, 3);
+                bank.configure (2, (block > 20 && (block % 2)) ? f2 : f1, allSlopes (3).data());
                 bank.process (in, outs, in.getNumSamples());
                 for (int i = 0; i < 256; ++i)
                 {
@@ -179,7 +179,7 @@ public:
             const int layout[] = { -1, 0, -1, 1, 2, -1 };
             for (int i = 0; i < 6; ++i) map[(size_t) i] = layout[i];
             float freqs[Constants::kMaxRegionCrossovers] = { 80.0f, 400.0f, 1500.0f, 4000.0f, 12000.0f };
-            lp.configure (6, map, freqs, slope);
+            lp.configure (6, map, freqs, allSlopes (slope).data());
 
             const int total = kFFTSize;
             juce::AudioBuffer<float> in (1, 512);
@@ -241,8 +241,8 @@ public:
             {
                 if (block % 50 == 0)
                 {
-                    if ((block / 50) % 2) lp.configure (5, two, f2, 3);
-                    else                  lp.configure (3, one, f1, 3);
+                    if ((block / 50) % 2) lp.configure (5, two, f2, allSlopes (3).data());
+                    else                  lp.configure (3, one, f1, allSlopes (3).data());
                 }
                 for (int i = 0; i < 256; ++i)
                 {

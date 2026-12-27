@@ -31,6 +31,7 @@ public:
 
     void paint ( juce::Graphics& g ) override;
     void resized() override;
+    bool keyPressed ( const juce::KeyPress& key ) override;
 
 private:
     void timerCallback() override;
@@ -56,6 +57,7 @@ private:
     HelpOverlay helpOverlay;
 
     juce::ComponentAnimator panelAnimator;
+    bool sizeIsSaved = false;       // from the end of the constructor on
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR ( AdvancedMBEditor )
 };

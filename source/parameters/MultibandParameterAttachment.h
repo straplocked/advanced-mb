@@ -31,6 +31,12 @@ public:
         numBands = apvts.getRawParameterValue(ParameterIDs::Global::numBands);
         midiLearn = apvts.getRawParameterValue(ParameterIDs::Global::midiLearn);
 
+        inputGain = apvts.getRawParameterValue(ParameterIDs::Global::inputGain);
+        inputPan = apvts.getRawParameterValue(ParameterIDs::Global::inputPan);
+        outputPan = apvts.getRawParameterValue(ParameterIDs::Global::outputPan);
+        lookaheadOn = apvts.getRawParameterValue(ParameterIDs::Global::lookaheadOn);
+        bypass = apvts.getRawParameterValue(ParameterIDs::Global::bypass);
+
         // Crossovers
         for (int i = 0; i < Constants::kMaxCrossovers; ++i)
         {
@@ -61,6 +67,11 @@ public:
             bandSCExternal[i] = apvts.getRawParameterValue(ParameterIDs::bandParam(i, ParameterIDs::Band::scExternal));
             bandAudition[i] = apvts.getRawParameterValue(ParameterIDs::bandParam(i, ParameterIDs::Band::audition));
             bandAutoGain[i] = apvts.getRawParameterValue(ParameterIDs::bandParam(i, ParameterIDs::Band::autoGain));
+            bandSolo[i] = apvts.getRawParameterValue(ParameterIDs::bandParam(i, ParameterIDs::Band::solo));
+            bandMute[i] = apvts.getRawParameterValue(ParameterIDs::bandParam(i, ParameterIDs::Band::mute));
+            bandMsFocus[i] = apvts.getRawParameterValue(ParameterIDs::bandParam(i, ParameterIDs::Band::msFocus));
+            bandMsBalance[i] = apvts.getRawParameterValue(ParameterIDs::bandParam(i, ParameterIDs::Band::msBalance));
+            bandAdaptive[i] = apvts.getRawParameterValue(ParameterIDs::bandParam(i, ParameterIDs::Band::adaptive));
         }
     }
 
@@ -73,6 +84,10 @@ public:
         p.analyzerMode = (int)analyzerMode->load();
         p.globalOutput = globalOutput->load();
         p.mix = mix->load();
+        p.inputGain = inputGain->load();
+        p.inputPan = inputPan->load();
+        p.outputPan = outputPan->load();
+        const bool useLookahead = lookaheadOn->load() > 0.5f;
 
         // Populate band count and slot order from BandManager
         if (bandManager != nullptr)
@@ -81,13 +96,10 @@ public:
             for (int i = 0; i < Constants::kMaxBands; ++i)
                 p.slotOrder[i] = bandManager->getSlotForPosition (i);
 
-            // Populate region data from BandManager (consistent snapshot; if
-            // the UI is mid-edit, keep the last consistent layout).
+            // Region layout. If the UI is in the middle of an edit, the engine
+            // keeps the last consistent one.
             p.regionSnapshotValid = bandManager->readRegionSnapshot (p.numRegions, p.regionSlotMap,
-                                                                     p.regionCrossoverFreqs);
-
-            // Use first crossover's slope for all region crossovers
-            p.regionCrossoverSlope = (int)crossoverSlope[0]->load();
+                                                                     p.regionCrossoverFreqs, p.regionCrossoverSlopes);
         }
         else
         {
@@ -112,7 +124,7 @@ public:
             p.bands[i].releaseMs = bandRelease[i]->load();
             p.bands[i].outputGain = bandOutputGain[i]->load();
             p.bands[i].knee = bandKnee[i]->load();
-            p.bands[i].lookaheadMs = bandLookahead[i]->load();
+            p.bands[i].lookaheadMs = useLookahead ? bandLookahead[i]->load() : 0.0f;
             p.bands[i].stereoLink = bandStereoLink[i]->load();
             p.bands[i].autoGain = bandAutoGain[i]->load() > 0.5f;
             p.bands[i].stereoMode = (int)bandStereoMode[i]->load();
@@ -121,12 +133,18 @@ public:
             p.bands[i].scFreqHi = bandSCFreqHi[i]->load();
             p.bands[i].scExternal = bandSCExternal[i]->load() > 0.5f;
             p.bands[i].audition = bandAudition[i]->load() > 0.5f;
+            p.bands[i].solo = bandSolo[i]->load() > 0.5f;
+            p.bands[i].mute = bandMute[i]->load() > 0.5f;
+            p.bands[i].msFocus = bandMsFocus[i]->load();
+            p.bands[i].msBalance = bandMsBalance[i]->load();
+            p.bands[i].adaptive = bandAdaptive[i]->load() > 0.5f;
         }
 
         return p;
     }
 
     bool isMidiLearnActive() const { return midiLearn->load() > 0.5f; }
+    bool isBypassed() const { return bypass->load() > 0.5f; }
     int getAnalyzerMode() const { return (int)analyzerMode->load(); }
 
 private:
@@ -138,6 +156,11 @@ private:
     std::atomic<float>* mix = nullptr;
     std::atomic<float>* numBands = nullptr;
     std::atomic<float>* midiLearn = nullptr;
+    std::atomic<float>* inputGain = nullptr;
+    std::atomic<float>* inputPan = nullptr;
+    std::atomic<float>* outputPan = nullptr;
+    std::atomic<float>* lookaheadOn = nullptr;
+    std::atomic<float>* bypass = nullptr;
 
     // Band manager (optional, set by processor)
     BandManager* bandManager = nullptr;
@@ -165,4 +188,9 @@ private:
     std::array<std::atomic<float>*, Constants::kMaxBands> bandSCExternal = {};
     std::array<std::atomic<float>*, Constants::kMaxBands> bandAudition = {};
     std::array<std::atomic<float>*, Constants::kMaxBands> bandAutoGain = {};
+    std::array<std::atomic<float>*, Constants::kMaxBands> bandSolo = {};
+    std::array<std::atomic<float>*, Constants::kMaxBands> bandMute = {};
+    std::array<std::atomic<float>*, Constants::kMaxBands> bandMsFocus = {};
+    std::array<std::atomic<float>*, Constants::kMaxBands> bandMsBalance = {};
+    std::array<std::atomic<float>*, Constants::kMaxBands> bandAdaptive = {};
 };

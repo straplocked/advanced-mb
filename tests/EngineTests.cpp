@@ -28,7 +28,7 @@ public:
             p.regionSlotMap[i] = regionSlots[i];
         for (size_t i = 0; i < freqs.size(); ++i)
             p.regionCrossoverFreqs[i] = freqs[i];
-        p.regionCrossoverSlope = slope;
+        p.regionCrossoverSlopes.fill (slope);
         p.mix = 100.0f;
         p.globalOutput = 0.0f;
         int nb = 0;

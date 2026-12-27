@@ -16,6 +16,7 @@
 #include <pfs_core/pfs_core.h>
 #include "parameters/ParameterLayout.h"
 #include "parameters/MultibandParameterAttachment.h"
+#include "parameters/ParameterUndo.h"
 #include "dsp/OversampledEngine.h"
 #include "dsp/BandManager.h"
 #include "midi/MIDILearnManager.h"
@@ -46,6 +47,9 @@ public:
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
 
+    /** The host's bypass button works this one. */
+    juce::AudioProcessorParameter* getBypassParameter() const override { return apvts.getParameter ( ParameterIDs::Global::bypass ); }
+
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
     void setCurrentProgram ( int ) override {}
@@ -65,6 +69,7 @@ public:
     OversampledEngine& getOversampledEngine() { return multibandEngine; }
     MultibandParameterAttachment& getParameterAttachment() { return paramAttachment; }
     juce::UndoManager& getUndoManager() { return undoManager; }
+    ParameterUndo& getParameterUndo() { return *parameterUndo; }
     LevelMeterData& getLevelMeterData() { return levelMeterData; }
     PresetManager& getPresetManager() { return presetManager; }
     BandManager& getBandManager() { return bandManager; }
@@ -82,6 +87,19 @@ public:
     /** Tells the host that something outside the parameters needs saving. */
     void sessionStateChanged() { updateHostDisplay ( ChangeDetails().withNonParameterStateChanged ( true ) ); }
 
+    /** How the editor looks. Saved with the session, but neither automatable
+        nor part of presets, A/B or undo. */
+    struct ViewSettings
+    {
+        std::atomic<int> width { 0 }, height { 0 };     // 0: the default size
+        std::atomic<int> displayRange { 0 };            // dB up and down; 0: automatic
+        std::atomic<int> resolution { FFTProcessor::kDefaultOrder };
+        std::atomic<int> speed { 1 };                   // slow, medium, fast
+        std::atomic<float> tilt { 0.0f };               // dB per octave
+        std::atomic<bool> showSidechain { false };
+    };
+    ViewSettings& getViewSettings() { return view; }
+
     // FFT data access for analyzer
     /** Editor lifetime hooks. The spectrum analyzer FFTs only run while at
         least one editor is open, so closed instances cost no analyzer CPU. */
@@ -91,15 +109,16 @@ public:
 
     FFTProcessor& getPreFFT();
     FFTProcessor& getPostFFT();
+    FFTProcessor& getSidechainFFT() { return fftProcessorSidechain; }
 
     // Per-band gain reduction for metering in the editor
     float getBandGainReduction ( int bandIndex ) const;
     float getBandDetectorLevel ( int bandIndex ) const;
 
     // A/B state comparison
-    void copyToA();
-    void copyToB();
     void swapAB();
+    /** Copies the settings you hear to the other slot. */
+    void copyToOtherSlot();
     bool isSlotAActive() const { return activeSlotIsA; }
 
 private:
@@ -108,6 +127,7 @@ private:
 
     int addClashBand ( const pfs::link::CutRequest& cut );
     void setBandParameter ( int slot, const juce::String& suffix, float value );
+    void replaceParameters ( juce::ValueTree state );
 
     juce::UndoManager undoManager { 30000, 30 };
     juce::AudioProcessorValueTreeState apvts;
@@ -119,6 +139,8 @@ private:
     std::atomic<int> openEditorCount { 0 };
     FFTProcessor fftProcessorPre;
     FFTProcessor fftProcessorPost;
+    FFTProcessor fftProcessorSidechain;
+    ViewSettings view;
 
     LevelMeterData levelMeterData;
 
@@ -131,10 +153,14 @@ private:
     PresetManager presetManager;
     MIDILearnManager midiLearnManager;
 
-    // A/B state storage
-    juce::MemoryBlock stateSlotA;
-    juce::MemoryBlock stateSlotB;
-    bool activeSlotIsA = true;
+    // The settings of the A/B slot you do not hear
+    juce::ValueTree otherSlot;
+    juce::CriticalSection slotLock;     // hosts may save from another thread
+    std::atomic<bool> activeSlotIsA { true };
+
+    // Undo history of user edits only (gestures, band edits and preset loads),
+    // never host automation or MIDI. Created after the parameters.
+    std::unique_ptr<ParameterUndo> parameterUndo;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR ( AdvancedMBProcessor )
 };

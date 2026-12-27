@@ -8,17 +8,31 @@
 #include <cmath>
 #include <algorithm>
 
-FFTProcessor::FFTProcessor() = default;
+FFTProcessor::FFTProcessor()
+{
+    for (int i = 0; i < (int)transforms.size(); ++i)
+        transforms[(size_t)i] = std::make_unique<Transform>(kMinOrder + i);
+}
+
+void FFTProcessor::setOrder(int newOrder)
+{
+    newOrder = std::clamp(newOrder, kMinOrder, kMaxOrder);
+    if (newOrder == fftOrder)
+        return;
+    fftOrder = newOrder;
+    fftSize = 1 << newOrder;
+    reset();
+}
 
 void FFTProcessor::prepare(double sampleRate, int)
 {
     currentSampleRate = sampleRate;
-    ringBuffer.assign((size_t)fftSize, 0.0f);
+    ringBuffer.assign((size_t)1 << kMaxOrder, 0.0f);
     ringWritePos = 0;
-    fftData.assign((size_t)fftSize * 2, 0.0f);
+    fftData.assign((size_t)2 << kMaxOrder, 0.0f);
     // Seed at the analyser floor: an unwritten buffer must read as silence,
     // not as 0 dBFS (which would paint a full-scale line across the display).
-    magnitudeBuffer.resize((size_t)getNumBins(), Constants::kAnalyzerMinDB);
+    magnitudeBuffer.resize((size_t)kMaxBins + 1, Constants::kAnalyzerMinDB);
 }
 
 void FFTProcessor::reset()
@@ -31,6 +45,7 @@ void FFTProcessor::pushSamples(const juce::AudioBuffer<float>& buffer, int numSa
 {
     int numChannels = buffer.getNumChannels();
     if (numChannels == 0) return;
+    const int hopSize = fftSize / 2;
     float invChannels = 1.0f / (float)numChannels;
     for (int i = 0; i < numSamples; ++i)
     {
@@ -53,9 +68,10 @@ void FFTProcessor::performFFT()
 {
     std::copy(ringBuffer.begin(), ringBuffer.begin() + fftSize, fftData.begin());
     std::fill(fftData.begin() + fftSize, fftData.end(), 0.0f);
+    auto& [fft, window] = *transforms[(size_t)(fftOrder - kMinOrder)];
     window.multiplyWithWindowingTable(fftData.data(), (size_t)fftSize);
     fft.performFrequencyOnlyForwardTransform(fftData.data(), true);
-    int numBins = getNumBins();
+    const int numBins = fftSize / 2 + 1;
     float* dest = magnitudeBuffer.getWritePointer();
     float fftSizeF = (float)fftSize;
     for (int bin = 0; bin < numBins; ++bin)
@@ -65,5 +81,6 @@ void FFTProcessor::performFFT()
         float dB = 20.0f * std::log10(std::max(mag, 1e-10f));
         dest[bin] = std::max(dB, Constants::kAnalyzerMinDB);
     }
+    dest[kFFTSizeIndex] = (float)fftSize;
     magnitudeBuffer.finishWrite();
 }

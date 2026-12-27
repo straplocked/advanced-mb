@@ -36,6 +36,14 @@ struct BandCompressorParameters
     float scFreqHi = 20000.0f;
     bool scExternal = false;   // detector fed from the sidechain bus
     bool audition = false;     // monitor this band's detector signal
+
+    bool solo = false, mute = false;
+    float msFocus = 0.0f;      // -100 mid only .. 0 both .. +100 side only
+    float msBalance = 0.0f;    // dB: < 0 turns the side down, > 0 the mid
+    bool adaptive = false;     // program-dependent attack and release
+
+    /** Mid and side are worked on separately, so the band runs on M/S audio. */
+    bool usesMidSide() const { return stereoMode == 1 || msFocus != 0.0f; }
 };
 
 class BandCompressorCore
@@ -66,6 +74,18 @@ public:
     const float* getLastGains (int channel) const noexcept;
     int getLastNumSamples() const noexcept { return lastNumSamples; }
     void clearLastGains() noexcept { lastNumSamples = 0; }
+    /** For a band that was just removed: its last gains stand still while the
+        old layout fades out. */
+    void holdLastGains (int numSamples) noexcept;
+    float getHeldGain (int channel) const noexcept { return heldGains[(size_t) channel]; }
+
+    /** Gain of the mid (0) or side (1) that still has to be applied after
+        getLastGains(), or nullptr if there is none: an L/R band with a
+        mid/side balance. (On M/S audio the balance is part of the gains.) */
+    const float* getBalanceGains (int channel) const noexcept
+    {
+        return lastNumSamples > 0 && balanceSeparate ? balanceBuffers[(size_t) channel].data() : nullptr;
+    }
 
 private:
     LevelDetector levelDetectorL, levelDetectorR;
@@ -78,7 +98,11 @@ private:
     juce::SmoothedValue<float> enabledMix { 1.0f };     // fades the band's gain in and out when it is switched
     std::atomic<float> currentGainReductionDB { 0.0f };
     std::atomic<float> currentDetectorDB { -100.0f };
-    std::array<std::vector<float>, 2> gainBuffers;
+    std::array<std::vector<float>, 2> gainBuffers, balanceBuffers;
+    bool midSide = false, balanceSeparate = false;
+    juce::SmoothedValue<float> focus { 0.0f };
+    std::array<juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative>, 2> balance { 1.0f, 1.0f };
+    std::array<float, 2> heldGains { 1.0f, 1.0f }, heldBalance { 1.0f, 1.0f };
     int lastNumSamples = 0;
     bool enabled = true;
 

@@ -34,8 +34,11 @@ public:
     /** Called when the help button is clicked. */
     std::function<void()> onHelpClicked;
 
-    /** Lights the MIDI button while it waits for a controller (editor timer). */
-    void updateMidiLearnButton();
+    /** Asks the editor for a size. 0 x 0: as large as the screen allows. */
+    std::function<void ( int, int )> onSizeChosen;
+
+    /** Keeps the buttons in step with the processor (editor timer). */
+    void updateButtons();
 
 private:
     void presetChanged() override;
@@ -56,6 +59,11 @@ private:
 
     // A/B comparison
     juce::TextButton abButton { "A" };
+    juce::TextButton copyButton { "A>B" };
+
+    juce::TextButton bypassButton { "Bypass" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttachment;
+    juce::TextButton viewButton { "View" };
 
     // MIDI Learn toggle
     juce::TextButton midiLearnButton { "MIDI" };
@@ -65,7 +73,10 @@ private:
 
     void setupFlatButton ( juce::TextButton& button, const juce::String& componentID,
                            juce::Colour textColour );
+    void updateMidiLearnButton();
     void showSaveDialog();
+    void showSaveMenu();
+    void showViewMenu();
     void showMidiLearnMenu();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR ( HeaderToolbar )

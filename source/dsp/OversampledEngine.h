@@ -32,7 +32,7 @@ public:
     /** Audio thread. Picks the engine for params.oversampleIndex and passes the parameters on.
 
         Changes that would make the output jump (processing mode, oversampling,
-        lookahead, a band's stereo mode or audition) wait until the output has
+        lookahead, slopes, a band's stereo mode, audition, solo or mute) wait until the output has
         been faded out for 5 ms, and are faded in again once the new path
         delivers audio. */
     void updateParameters (const MultibandParameters& params);
@@ -60,7 +60,10 @@ private:
         int oversampleIndex = 0, processMode = 0;
         float lookaheadMs = 0.0f;
         std::array<int, Constants::kMaxBands> stereoMode {};
-        std::array<bool, Constants::kMaxBands> audition {};
+        std::array<bool, Constants::kMaxBands> audition {}, solo {}, mute {};
+        /** Slopes of a band's edges. Unused bands count as 24 dB/oct, so adding
+            a band with the usual slopes needs no fade. */
+        std::array<std::array<int, 2>, Constants::kMaxBands> slopes { { { 3, 3 }, { 3, 3 }, { 3, 3 }, { 3, 3 }, { 3, 3 }, { 3, 3 } } };
         bool operator== (const Structure&) const = default;
     };
 

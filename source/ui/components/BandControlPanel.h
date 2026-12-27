@@ -16,28 +16,76 @@
 #include "../LookAndFeel/ColourPalette.h"
 #include "../../utils/Constants.h"
 #include "../../parameters/ParameterIDs.h"
+#include "ParamSlider.h"
 #include <functional>
 #include <memory>
 
+class AdvancedMBProcessor;
+
+/** On/off or one of two, for a parameter of all selected bands. */
+class BandButton : public juce::TextButton
+{
+public:
+    BandButton ( ParameterUndo& undo, const juce::String& offText, const juce::String& onText );
+
+    void attach ( ParamSlider::Parameters params );
+
+    /** Held down for longer than a click, it only works while it is held. */
+    void setMomentaryWhenHeld() { momentary = true; }
+
+    void clicked() override;
+    void mouseDown ( const juce::MouseEvent& e ) override;
+    void mouseUp ( const juce::MouseEvent& e ) override;
+
+private:
+    ParameterUndo& undo;
+    juce::String texts[2];
+    ParamSlider::Parameters parameters;
+    std::unique_ptr<juce::ParameterAttachment> attachment;
+    bool momentary = false;
+    juce::uint32 pressedAt = 0;
+};
+
+/** The part of the spectrum a band listens to in Free mode: two handles on a
+    log scale. Dragging between them moves both. */
+class TriggerRangeBar : public juce::Component
+{
+public:
+    explicit TriggerRangeBar ( ParameterUndo& undo );
+    ~TriggerRangeBar() override;
+
+    void attach ( ParamSlider::Parameters lows, ParamSlider::Parameters highs );
+
+    void paint ( juce::Graphics& g ) override;
+    void mouseDown ( const juce::MouseEvent& e ) override;
+    void mouseDrag ( const juce::MouseEvent& e ) override;
+    void mouseUp ( const juce::MouseEvent& e ) override;
+
+private:
+    juce::Rectangle<float> track() const;
+    void finish();
+
+    ParameterUndo& undo;
+    ParamSlider::Parameters lows, highs;
+    std::unique_ptr<juce::ParameterAttachment> lowAttachment, highAttachment;
+    float low = 20.0f, high = 20000.0f;
+    float startLow = 0.0f, startHigh = 0.0f;    // positions, 0..1
+    bool moveLow = false, moveHigh = false;
+};
+
 /**
- * @brief Floating overlay panel that exposes per-band compressor parameters.
+ * @brief Floating panel with the settings of the selected band or bands.
  *
- * Two-column layout of horizontal sliders with a header bar tinted in the
- * band's colour.  All sliders use APVTS SliderAttachments rebuilt on band change.
+ * Shows the primary band. Edits go to all selected ones.
  */
 class BandControlPanel : public juce::Component
 {
 public:
-    explicit BandControlPanel ( juce::AudioProcessorValueTreeState& apvts );
+    explicit BandControlPanel ( AdvancedMBProcessor& processor );
     ~BandControlPanel() override;
 
-    /** Select a band (0..N-1) to display, or -1 to hide the panel.
-     *  bandIndex here is the APVTS slot index. */
-    void setSelectedBand ( int bandIndex );
-    int getSelectedBand() const { return selectedBand; }
-
-    /** Set the frequency-ordered position of the selected band (for delete callback). */
-    void setSelectedPosition ( int pos ) { selectedPosition = pos; }
+    /** The bands to edit, by slot (bit mask). primary: the one to show, -1 for none. */
+    void setBands ( int primary, int slotMask );
 
     void paint ( juce::Graphics& g ) override;
     void resized() override;
@@ -45,63 +93,54 @@ public:
     /** Called when the user clicks the close button. */
     std::function<void()> onClose;
 
-    /** Called when the user clicks the delete button to remove a band.
-     *  Parameter is the frequency-ordered band position. */
-    std::function<void ( int )> onDeleteBand;
+    /** Called when the user clicks the delete button. */
+    std::function<void()> onDelete;
 
     /** Computes popup bounds centred in the given display area. */
     juce::Rectangle<int> calculatePopupBounds ( juce::Rectangle<int> displayArea ) const;
 
 private:
-    void rebuildAttachments();
-    void configureKnob ( juce::Slider& knob, juce::Label& label, const juce::String& text );
-    void configureSlider ( juce::Slider& slider, juce::Label& label, const juce::String& text );
+    void attachAll();
+    ParamSlider::Parameters parametersFor ( const juce::String& suffix ) const;
+    float valueOf ( const juce::String& suffix ) const;
+    void updateStereoLink();
+    void showPresetMenu();
+    void updateTriggerRange();
 
-    juce::AudioProcessorValueTreeState& apvts;
-    int selectedBand = -1;
-    int selectedPosition = -1;
+    AdvancedMBProcessor& processor;
+    ParameterUndo& undo;
+    int primarySlot = -1, slotMask = 0;
 
-    // =====================================================================
-    // Knobs
-    // =====================================================================
-    juce::Slider thresholdKnob, rangeKnob, attackKnob, releaseKnob, outputKnob;
-    juce::Slider ratioKnob, kneeKnob, lookaheadKnob, stereoLinkKnob;
+    struct Knob
+    {
+        Knob ( BandControlPanel& panel, const juce::String& name, const juce::String& suffix, const juce::String& unit, const juce::String& helpID, bool rotary );
+        ParamSlider slider;
+        juce::Label label;
+        juce::String suffix;
+    };
+    Knob threshold, range, attack, release, output, balance;
+    Knob ratio, knee, lookahead;
+    std::vector<Knob*> knobs;
 
-    // =====================================================================
-    // Labels
-    // =====================================================================
-    juce::Label thresholdLabel, rangeLabel, attackLabel, releaseLabel, outputLabel;
-    juce::Label ratioLabel, kneeLabel, lookaheadLabel, stereoLinkLabel;
+    /** Stereo link up to 100%; past that, only the mid or only the side is
+        processed: two parameters behind one slider. */
+    juce::Slider stereoLink;
+    juce::Label stereoLinkLabel;
+    juce::TextButton focusButton { "MID" };
+    std::unique_ptr<juce::ParameterAttachment> linkAttachment, focusAttachment;
+    bool sideSelected = false;
 
-    // =====================================================================
-    // Toggles / buttons
-    // =====================================================================
-    juce::TextButton enableButton   { "ON" };
-    juce::TextButton modeButton     { "COMP" };
-    juce::TextButton auditionButton { "SOLO" };
-    juce::TextButton autoGainButton { "AUTO" };
-    juce::TextButton deleteButton   { "DELETE" };
-    juce::TextButton closeButton    { "X" };
-    juce::Label      bandLabel;
+    BandButton enableButton, modeButton, autoGainButton, listenButton;
+    BandButton triggerButton, externalButton, adaptiveButton, stereoModeButton;
+    std::vector<std::pair<BandButton*, juce::String>> buttons;      // with their parameter
+    TriggerRangeBar triggerRange;
+    std::unique_ptr<juce::ParameterAttachment> triggerAttachment;
 
-    // =====================================================================
-    // APVTS Attachments - rebuilt when band changes
-    // =====================================================================
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> thresholdAttach;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> rangeAttach;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attackAttach;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> releaseAttach;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> outputAttach;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> ratioAttach;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> kneeAttach;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> lookaheadAttach;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> stereoLinkAttach;
+    juce::TextButton presetButton { "Preset" };
+    juce::TextButton deleteButton { "DELETE" };
+    juce::TextButton closeButton { "X" };
+    juce::Label bandLabel;
 
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> enableAttach;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> auditionAttach;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoGainAttach;
-
-    // Band colour look-up table ------------------------------------------------
     static inline const juce::Colour bandColours[Constants::kMaxBands] =
     {
         ColourPalette::band1, ColourPalette::band2, ColourPalette::band3,

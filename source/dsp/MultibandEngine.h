@@ -16,12 +16,23 @@
 
 struct MultibandParameters
 {
+    static constexpr std::array<int, Constants::kMaxRegionCrossovers> filled(int value)
+    {
+        std::array<int, Constants::kMaxRegionCrossovers> a {};
+        for (auto& v : a)
+            v = value;
+        return a;
+    }
+
     int numBands = 0;
     int processMode = 0; // 0=dynamic, 1=linear, 2=minimum (see processChunk)
     int oversampleIndex = 0;
     int analyzerMode = 0;
     float globalOutput = 0.0f;
     float mix = 100.0f;
+    float inputGain = 0.0f;   // dB
+    float inputPan = 0.0f;    // -100 left .. +100 right
+    float outputPan = 0.0f;
     std::array<int, Constants::kMaxBands> slotOrder = {0, 1, 2, 3, 4, 5};
 
     struct CrossoverParams {
@@ -37,7 +48,7 @@ struct MultibandParameters
     int numRegions = 0;
     std::array<int, Constants::kMaxRegions> regionSlotMap {};       // -1 = gap
     std::array<float, Constants::kMaxRegionCrossovers> regionCrossoverFreqs {};
-    int regionCrossoverSlope = 3; // default 24 dB/oct
+    std::array<int, Constants::kMaxRegionCrossovers> regionCrossoverSlopes = filled(3); // 24 dB/oct
     bool regionSnapshotValid = true; // false: region fields may be torn, keep the previous layout
 };
 
@@ -90,6 +101,8 @@ private:
 
     /** Linear-phase mode: split inputCopy into regionBuffers (audio path,
         lookahead-delayed) and lookaheadRegionBuffers (detectors). */
+    bool isActive(int slot) const noexcept;
+    void fadeRemovedBand(int slot, juce::AudioBuffer<float>& audio, int numChannels, int numSamples) noexcept;
     void splitLinearPhase(int numChannels, int numSamples) noexcept;
 
     /** Splits `in` with `bank`, writes the phase-aligned unprocessed sum to
@@ -118,6 +131,17 @@ private:
     bool hasSidechain = false;
     bool auditionActive = false;
 
+    // Solo and mute: while one is on, the output is the plain sum of the bands
+    // that should be heard (in Dynamic Phase too).
+    bool soloActive = false, monitoring = false;
+    bool isHeard(int slot) const noexcept
+    {
+        if (slot < 0)
+            return ! soloActive;
+        const auto& b = bandParams[(size_t) slot];
+        return ! b.mute && (b.solo || ! soloActive);
+    }
+
     // Lookahead: the audio path is delayed by lookaheadSamples while the
     // detectors see the undelayed signal (split by lookaheadBank), delayed by
     // (lookaheadSamples - band lookahead).
@@ -142,11 +166,13 @@ private:
     int numRegions = 0;
     std::array<int, Constants::kMaxRegions> currentRegionSlotMap {};
     std::array<float, Constants::kMaxRegionCrossovers> currentCrossoverFreqs {};
+    std::array<int, Constants::kMaxRegionCrossovers> currentCrossoverSlopes {};
 
     // Outgoing topology during a crossfade
     int fadeNumRegions = 0;
     std::array<int, Constants::kMaxRegions> fadeRegionSlotMap {};
     int fadeSamplesRemaining = 0;
+    std::array<int, Constants::kMaxBands> releaseSamples {};    // linear phase: fading a removed band's gain
     int fadeLengthSamples = 1;
 
     bool prepared = false;
@@ -154,6 +180,10 @@ private:
     bool processedSinceReset = false;
     juce::SmoothedValue<float> globalOutputGain { 1.0f };
     juce::SmoothedValue<float> mixAmount { 1.0f };
+    /** Gain and balance of the left and right channel. */
+    using StereoGain = std::array<juce::SmoothedValue<float>, 2>;
+    StereoGain inputGains { 1.0f, 1.0f }, outputPans { 1.0f, 1.0f };
+    static void applyStereoGain(StereoGain& gains, float* const* channels, int numChannels, int numSamples) noexcept;
 
     double currentSampleRate = 44100.0;
     int currentBlockSize = 512;

@@ -62,6 +62,9 @@ void MultibandEngine::prepare(double sampleRate, int maxBlockSize, int numChanne
 
     globalOutputGain.reset(currentSampleRate, 0.02);
     mixAmount.reset(currentSampleRate, 0.02);
+    for (auto* gains : { &inputGains, &outputPans })
+        for (auto& g : *gains)
+            g.reset(currentSampleRate, 0.02);
 
     prepared = true;
     reset();
@@ -98,21 +101,46 @@ void MultibandEngine::reset()
                 f.reset();
 
     fadeSamplesRemaining = 0;
+    releaseSamples.fill(0);
     processedSinceReset = false;
     globalOutputGain.setCurrentAndTargetValue(globalOutputGain.getTargetValue());
     mixAmount.setCurrentAndTargetValue(mixAmount.getTargetValue());
+    for (auto* gains : { &inputGains, &outputPans })
+        for (auto& g : *gains)
+            g.setCurrentAndTargetValue(g.getTargetValue());
+}
+
+void MultibandEngine::applyStereoGain(StereoGain& gains, float* const* channels, int numChannels, int numSamples) noexcept
+{
+    for (int ch = 0; ch < numChannels; ++ch)
+    {
+        auto& g = gains[(size_t) ch];
+        if (g.isSmoothing())
+            for (int i = 0; i < numSamples; ++i)
+                channels[ch][i] *= g.getNextValue();
+        else if (g.getTargetValue() != 1.0f)
+            juce::FloatVectorOperations::multiply(channels[ch], g.getTargetValue(), numSamples);
+    }
 }
 
 void MultibandEngine::updateParameters(const MultibandParameters& incoming)
 {
     // A torn region snapshot (UI edited the layout mid-read) keeps the current
     // layout for this block; everything else still updates.
+    // So does a second change of the regions while the first one still fades in
+    // (30 ms), because there are filters for two layouts only.
+    const auto isNewLayout = [this] (const MultibandParameters& p)
+    {
+        const int n = std::clamp(p.numRegions, 0, Constants::kMaxRegions);
+        return n != numRegions || ! std::equal(p.regionSlotMap.begin(), p.regionSlotMap.begin() + n, currentRegionSlotMap.begin());
+    };
     MultibandParameters params = incoming;
-    if (! incoming.regionSnapshotValid)
+    if (! incoming.regionSnapshotValid || (fadeSamplesRemaining > 0 && processMode != 1 && isNewLayout(incoming)))
     {
         params.numRegions = numRegions;
         params.regionSlotMap = currentRegionSlotMap;
         params.regionCrossoverFreqs = currentCrossoverFreqs;
+        params.regionCrossoverSlopes = currentCrossoverSlopes;
     }
 
     const int newNumRegions = std::clamp(params.numRegions, 0, Constants::kMaxRegions);
@@ -137,6 +165,18 @@ void MultibandEngine::updateParameters(const MultibandParameters& incoming)
     }
 
     globalOutputGain.setTargetValue(MathUtils::dbToLinear(params.globalOutput));
+    // Turning towards one side takes the other one away. Mono has no sides.
+    const auto panGain = [this] (float pan, int channel)
+    {
+        const float away = channel == 0 ? pan : -pan;
+        return currentChannels < 2 ? 1.0f : std::clamp(1.0f - away * 0.01f, 0.0f, 1.0f);
+    };
+    const float inGain = params.inputGain == 0.0f ? 1.0f : MathUtils::dbToLinear(params.inputGain);
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        inputGains[(size_t) ch].setTargetValue(inGain * panGain(params.inputPan, ch));
+        outputPans[(size_t) ch].setTargetValue(panGain(params.outputPan, ch));
+    }
     mixAmount.setTargetValue(std::clamp(params.mix, 0.0f, 200.0f) * 0.01f);
 
     std::array<int, Constants::kMaxRegions> newMap;
@@ -168,6 +208,16 @@ void MultibandEngine::updateParameters(const MultibandParameters& incoming)
             fadeSamplesRemaining = fadeLengthSamples;
         }
 
+        // The linear-phase path has no second topology: the gains of a removed
+        // band go back to 0 dB instead.
+        for (int slot = 0; slot < Constants::kMaxBands; ++slot)
+        {
+            const auto uses = [slot] (int n, const auto& map) { return std::find(map.begin(), map.begin() + n, slot) != map.begin() + n; };
+            const bool before = uses(numRegions, currentRegionSlotMap), after = uses(newNumRegions, newMap);
+            if (before != after)
+                releaseSamples[(size_t) slot] = before && processedSinceReset ? fadeLengthSamples : 0;
+        }
+
         // Region indices moved: the dynamic-phase shelves restart (masked by the crossfade).
         dynamicEQ.reset();
 
@@ -190,13 +240,14 @@ void MultibandEngine::updateParameters(const MultibandParameters& incoming)
 
     for (int i = 0; i < Constants::kMaxRegionCrossovers; ++i)
         currentCrossoverFreqs[(size_t) i] = params.regionCrossoverFreqs[(size_t) i];
+    currentCrossoverSlopes = params.regionCrossoverSlopes;
 
-    crossoverBank.configure(std::max(numRegions, 1), currentCrossoverFreqs.data(), params.regionCrossoverSlope);
-    lookaheadBank.configure(std::max(numRegions, 1), currentCrossoverFreqs.data(), params.regionCrossoverSlope);
-    linearPhaseBank.configure(numRegions, currentRegionSlotMap, currentCrossoverFreqs.data(), params.regionCrossoverSlope);
+    crossoverBank.configure(std::max(numRegions, 1), currentCrossoverFreqs.data(), currentCrossoverSlopes.data());
+    lookaheadBank.configure(std::max(numRegions, 1), currentCrossoverFreqs.data(), currentCrossoverSlopes.data());
+    linearPhaseBank.configure(numRegions, currentRegionSlotMap, currentCrossoverFreqs.data(), currentCrossoverSlopes.data());
 
     // Update band compressors — only those with active user bands
-    auditionActive = false;
+    auditionActive = soloActive = monitoring = false;
     for (int r = 0; r < numRegions; ++r)
     {
         const int slot = currentRegionSlotMap[(size_t) r];
@@ -207,6 +258,8 @@ void MultibandEngine::updateParameters(const MultibandParameters& incoming)
             // dynamics, so M and S are always detected independently.
             if (bp.stereoMode == 1)
                 bp.stereoLink = 0.0f;
+            else if (bp.msFocus != 0.0f)
+                bp.stereoLink = 100.0f;     // the range past "fully linked"
             // Feed the band's real centre frequency to the envelope's
             // frequency-dependent timing (it used to be stuck at 1 kHz).
             const float lo = (r > 0) ? currentCrossoverFreqs[(size_t) (r - 1)] : Constants::kMinFrequency;
@@ -215,6 +268,8 @@ void MultibandEngine::updateParameters(const MultibandParameters& incoming)
             bandParams[(size_t) slot] = bp;
             bandCompressors[(size_t) slot].updateParameters(bp);
             auditionActive = auditionActive || (bp.audition && bp.enabled);
+            soloActive = soloActive || bp.solo;
+            monitoring = monitoring || bp.solo || bp.mute;
         }
     }
 
@@ -335,6 +390,19 @@ int MultibandEngine::lookaheadSamplesFor(int slot) const noexcept
     return std::clamp(la, 0, lookaheadSamples);
 }
 
+/** The mid/side balance of an L/R band, for a path that reuses its last gains. */
+static void applyBalance(const BandCompressorCore& comp, float* const* channels, int numChannels, int numSamples) noexcept
+{
+    const float* mid = comp.getBalanceGains(0);
+    const float* side = comp.getBalanceGains(1);
+    if (mid == nullptr || numChannels < 2)
+        return;
+    MidSideProcessor::encode(channels[0], channels[1], numSamples);
+    juce::FloatVectorOperations::multiply(channels[0], mid, numSamples);
+    juce::FloatVectorOperations::multiply(channels[1], side, numSamples);
+    MidSideProcessor::decode(channels[0], channels[1], numSamples);
+}
+
 void MultibandEngine::renderTopology(CrossoverFilterBank* bank,
                                      std::array<juce::AudioBuffer<float>, Constants::kMaxRegions>& regions,
                                      int nRegions, const std::array<int, Constants::kMaxRegions>& map,
@@ -375,15 +443,16 @@ void MultibandEngine::renderTopology(CrossoverFilterBank* bank,
 
         // Phase-aligned dry signal (= allpass of input) for the mix control,
         // so Mix < 100% never comb-filters against the crossover phase.
-        for (int ch = 0; ch < numChannels; ++ch)
+        const int slot = map[(size_t) r];
+        const bool heard = isHeard(slot);
+        for (int ch = 0; ch < numChannels && heard; ++ch)
             dryOut.addFrom(ch, 0, reg, ch, 0, numSamples);
 
-        const int slot = map[(size_t) r];
         if (slot >= 0)
         {
             auto& comp = bandCompressors[(size_t) slot];
             const auto& bp = bandParams[(size_t) slot];
-            const bool midSide = bp.stereoMode == 1 && numChannels == 2;
+            const bool midSide = bp.usesMidSide() && numChannels == 2;
 
             if (midSide)
                 MidSideProcessor::encode(reg.getWritePointer(0), reg.getWritePointer(1), numSamples);
@@ -423,17 +492,18 @@ void MultibandEngine::renderTopology(CrossoverFilterBank* bank,
                 for (int ch = 0; ch < numChannels; ++ch)
                     juce::FloatVectorOperations::multiply(reg.getWritePointer(ch),
                                                           comp.getLastGains(ch), numSamples);
+                applyBalance(comp, reg.getArrayOfWritePointers(), numChannels, numSamples);
             }
 
             if (midSide)
                 MidSideProcessor::decode(reg.getWritePointer(0), reg.getWritePointer(1), numSamples);
         }
 
-        for (int ch = 0; ch < numChannels; ++ch)
+        for (int ch = 0; ch < numChannels && heard; ++ch)
             wetOut.addFrom(ch, 0, reg, ch, 0, numSamples);
     }
 
-    if (dynamicPhase != nullptr && bank != nullptr)
+    if (dynamicPhase != nullptr && bank != nullptr && ! monitoring)
     {
         // Dynamic Phase: the crossover only fed the detectors above. The audio
         // is the untouched input with each band's gain curve applied as
@@ -451,21 +521,58 @@ void MultibandEngine::renderTopology(CrossoverFilterBank* bank,
                 continue;
 
             const auto& comp = bandCompressors[(size_t) slot];
-            const bool midSide = bandParams[(size_t) slot].stereoMode == 1 && numChannels == 2;
+            const bool midSide = bandParams[(size_t) slot].usesMidSide() && numChannels == 2;
             const bool haveGains = comp.getLastNumSamples() >= numSamples;
             const float* gains[2] = { haveGains ? comp.getLastGains(0) : nullptr,
                                       haveGains ? comp.getLastGains(1) : nullptr };
             const float lo = r > 0 ? bank->getCrossoverFrequency(r - 1) : 0.0f;
             const float hi = r < nRegions - 1 ? bank->getCrossoverFrequency(r) : 0.0f;
+            const int loSlope = r > 0 ? bank->getCrossoverSlope(r - 1) : 0;
+            const int hiSlope = r < nRegions - 1 ? bank->getCrossoverSlope(r) : 0;
 
             float* const* io = wetOut.getArrayOfWritePointers();
             if (midSide)
                 MidSideProcessor::encode(io[0], io[1], numSamples);
-            dynamicPhase->applyBand(r, io, numChannels, numSamples, haveGains ? gains : nullptr, lo, hi);
+            dynamicPhase->applyBand(r, io, numChannels, numSamples, haveGains ? gains : nullptr, lo, hi, loSlope, hiSlope);
             if (midSide)
                 MidSideProcessor::decode(io[0], io[1], numSamples);
+
+            if (numChannels == 2 && haveGains && comp.getBalanceGains(0) != nullptr)
+            {
+                const float* balance[2] = { comp.getBalanceGains(0), comp.getBalanceGains(1) };
+                MidSideProcessor::encode(io[0], io[1], numSamples);
+                dynamicPhase->applyBand(r, io, numChannels, numSamples, balance, lo, hi, loSlope, hiSlope, 1);
+                MidSideProcessor::decode(io[0], io[1], numSamples);
+            }
         }
     }
+}
+
+bool MultibandEngine::isActive(int slot) const noexcept
+{
+    const auto end = currentRegionSlotMap.begin() + numRegions;
+    return std::find(currentRegionSlotMap.begin(), end, slot) != end;
+}
+
+void MultibandEngine::fadeRemovedBand(int slot, juce::AudioBuffer<float>& audio, int numChannels, int numSamples) noexcept
+{
+    int& remaining = releaseSamples[(size_t) slot];
+    if (remaining <= 0)
+        return;
+
+    const bool midSide = bandParams[(size_t) slot].usesMidSide() && numChannels == 2;
+    float* const* x = audio.getArrayOfWritePointers();
+    if (midSide)
+        MidSideProcessor::encode(x[0], x[1], numSamples);
+    for (int i = 0; i < std::min(numSamples, remaining); ++i)
+    {
+        const float held = (float) (remaining - i) / (float) fadeLengthSamples;
+        for (int ch = 0; ch < numChannels; ++ch)
+            x[ch][i] *= 1.0f + held * (bandCompressors[(size_t) slot].getHeldGain(ch) - 1.0f);
+    }
+    if (midSide)
+        MidSideProcessor::decode(x[0], x[1], numSamples);
+    remaining = std::max(0, remaining - numSamples);
 }
 
 void MultibandEngine::splitLinearPhase(int numChannels, int numSamples) noexcept
@@ -513,6 +620,9 @@ void MultibandEngine::splitLinearPhase(int numChannels, int numSamples) noexcept
                     if (currentRegionSlotMap[(size_t) r] == key)
                         target = r;
 
+            if (pass == 1 && key < Constants::kMaxBands && ! keyMapped[(size_t) key])
+                fadeRemovedBand(key, kb, numChannels, numSamples);
+
             for (int ch = 0; ch < numChannels; ++ch)
                 dst[(size_t) target].addFrom(ch, 0, kb, ch, 0, numSamples);
         }
@@ -523,6 +633,7 @@ void MultibandEngine::processChunk(float* const* channels, int numChannels, int 
                                    const float* const* scChannels, int scNumChannels) noexcept
 {
     juce::AudioBuffer<float> io(channels, numChannels, numSamples);
+    applyStereoGain(inputGains, channels, numChannels, numSamples);
 
     hasSidechain = scNumChannels > 0;
     for (int ch = 0; ch < numChannels && hasSidechain; ++ch)
@@ -547,6 +658,7 @@ void MultibandEngine::processChunk(float* const* channels, int numChannels, int 
         {
             io.applyGain(globalOutputGain.getTargetValue());
         }
+        applyStereoGain(outputPans, channels, numChannels, numSamples);
         mixAmount.skip(numSamples);
         return;
     }
@@ -578,6 +690,10 @@ void MultibandEngine::processChunk(float* const* channels, int numChannels, int 
 
     if (fadeSamplesRemaining > 0 && ! linearPhase)
     {
+        for (int r = 0; r < fadeNumRegions; ++r)
+            if (const int slot = fadeRegionSlotMap[(size_t) r]; slot >= 0 && ! isActive(slot))
+                bandCompressors[(size_t) slot].holdLastGains(numSamples);
+
         renderTopology(&fadeBank, fadeRegionBuffers, fadeNumRegions, fadeRegionSlotMap,
                        delayedInput, fadeDryBuffer, fadeWetBuffer, true, numChannels, numSamples,
                        processMode == 0 ? &fadeDynamicEQ : nullptr);
@@ -624,6 +740,7 @@ void MultibandEngine::processChunk(float* const* channels, int numChannels, int 
             channels[ch][i] = (dry + m * (wet - dry)) * g;
         }
     }
+    applyStereoGain(outputPans, channels, numChannels, numSamples);
 }
 
 int MultibandEngine::getLatencySamples() const

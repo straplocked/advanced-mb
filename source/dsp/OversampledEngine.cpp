@@ -61,14 +61,21 @@ OversampledEngine::Structure OversampledEngine::structureOf (const MultibandPara
     s.processMode = params.processMode;
 
     // Only bands that are in use count.
-    for (int r = 0; r < std::clamp (params.numRegions, 0, Constants::kMaxRegions); ++r)
+    const int numRegions = std::clamp (params.numRegions, 0, Constants::kMaxRegions);
+    for (int r = 0; r < numRegions; ++r)
     {
         const int slot = params.regionSlotMap[(size_t) r];
         if (slot < 0 || slot >= Constants::kMaxBands)
             continue;
 
         const auto& band = params.bands[(size_t) slot];
-        s.stereoMode[(size_t) slot] = band.stereoMode;
+        s.stereoMode[(size_t) slot] = band.usesMidSide() ? 1 + band.stereoMode : 0;
+        if (r > 0)
+            s.slopes[(size_t) slot][0] = params.regionCrossoverSlopes[(size_t) r - 1];
+        if (r + 1 < numRegions)
+            s.slopes[(size_t) slot][1] = params.regionCrossoverSlopes[(size_t) r];
+        s.solo[(size_t) slot] = band.solo;
+        s.mute[(size_t) slot] = band.mute;
         if (band.enabled)
         {
             s.lookaheadMs = std::max (s.lookaheadMs, band.lookaheadMs);

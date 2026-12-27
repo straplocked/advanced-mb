@@ -37,7 +37,11 @@ inline juce::String getHelpText ( const juce::String& componentID )
         { "header.presetName",   "Current Preset \xe2\x80\x94 click to browse and select factory or user presets." },
         { "header.undo",         "Undo \xe2\x80\x94 reverses the last parameter change (Cmd/Ctrl+Z)." },
         { "header.redo",         "Redo \xe2\x80\x94 re-applies the last undone change (Cmd/Ctrl+Shift+Z)." },
-        { "header.abToggle",     "A/B Compare \xe2\x80\x94 toggles between two independent compressor states for quick comparison." },
+        { "header.abToggle", "A/B Compare \xe2\x80\x94 switches between two sets of settings. Both are saved with the session." },
+        { "header.abCopy", "Copy \xe2\x80\x94 copies what you hear to the other set of A/B." },
+        { "header.savePreset", "Save \xe2\x80\x94 saves a preset, copies and pastes settings between instances, or sets what new instances start with." },
+        { "header.bypass", "Bypass \xe2\x80\x94 passes the input through, at the same delay. The host's own bypass works it, too." },
+        { "header.view", "View \xe2\x80\x94 window sizes. The size is saved with the session." },
         { "header.midiLearn",    "MIDI Learn \xe2\x80\x94 maps a MIDI controller to a control. Click, pick the control, then move the controller." },
         { "header.help",         "Help Overlay \xe2\x80\x94 toggles this contextual help layer. Hover over any control to see a description." },
 
@@ -46,40 +50,42 @@ inline juce::String getHelpText ( const juce::String& componentID )
         // =================================================================
         { "band.threshold",      "Threshold \xe2\x80\x94 the band level where processing starts (-90 to 0 dBFS). It is the dashed line in the display (read it on the right-hand dBFS scale) and the solid bar is the band's level. Drag the line (Shift for fine control). The area between them lights up while the band is working." },
         { "band.ratio",          "Ratio \xe2\x80\x94 how aggressively the signal is compressed above the threshold. 2:1 halves the excess, \xe2\x88\x9e:1 is hard limiting (1:1 to 100:1)." },
-        { "band.attack",         "Attack \xe2\x80\x94 how quickly compression engages after the signal crosses the threshold. Lower values catch transients; higher values let them through (0\xe2\x80\x93" "100%)." },
-        { "band.release",        "Release \xe2\x80\x94 how quickly compression recovers once the signal drops below the threshold. Shorter values are more responsive; longer values are smoother (0\xe2\x80\x93" "100%)." },
+        { "band.attack", "Attack \xe2\x80\x94 how quickly the gain follows once the signal crosses the threshold (0.01 to 500 ms). Low bands get longer times on their own." },
+        { "band.release", "Release \xe2\x80\x94 how quickly the gain returns once the signal is back (1 to 5000 ms). Low bands get longer times on their own." },
         { "band.knee",           "Knee \xe2\x80\x94 how gradually compression transitions around the threshold. 0 dB = hard knee (abrupt), higher = softer transition (0 to 36 dB)." },
         { "band.range",          "Range \xe2\x80\x94 the most gain change this band may apply, and its direction. Negative = downward (normal compression, or gating in Expand). Positive = upward (lifts quiet parts in Compress, boosts peaks in Expand). 0 dB = off (-30 to +30 dB)." },
-        { "band.outputGain",     "Output Gain \xe2\x80\x94 adjusts the level of this band after compression, for per-band makeup gain (-30 to +30 dB)." },
-        { "band.lookahead",      "Lookahead \xe2\x80\x94 delays the audio so the compressor reacts before transients arrive. Adds latency but improves transient control (0 to 20 ms)." },
-        { "band.stereoLink",     "Stereo Link \xe2\x80\x94 how much the left and right channels share gain reduction in this band. 100% = fully linked, 0% = independent (dual mono)." },
-        { "band.stereoMode",     "Stereo Mode \xe2\x80\x94 selects the channel configuration for this band: Stereo (L/R) or Mid/Side processing." },
-        { "band.enabled",        "Band Enabled \xe2\x80\x94 toggles compression processing for this frequency band on or off." },
+        { "band.outputGain", "Output \xe2\x80\x94 the level of this band after compression (-30 to +30 dB). Alt-drag also turns Mid / Side the other way." },
+        { "band.msBalance", "Mid / Side \xe2\x80\x94 how much mid and side this band has at its output. To the left there is less side, to the right less mid. In the middle both stay." },
+        { "band.lookahead", "Lookahead \xe2\x80\x94 lets this band react before a peak arrives (0 to 20 ms). The delay of the plugin is the same for all values; the Lookahead button at the bottom turns it off." },
+        { "band.stereoLink", "Stereo Link \xe2\x80\x94 0% works on both channels separately, 100% turns both down together. Past 100%, only the mid or only the side is processed, up to M 100% or S 100%." },
+        { "band.msFocus", "Mid or Side \xe2\x80\x94 which of the two is processed when Stereo Link goes past 100%." },
+        { "band.stereoMode", "Stereo Mode \xe2\x80\x94 the two channels this band works on: left and right, or mid and side." },
+        { "band.enabled", "On / Off \xe2\x80\x94 bypasses this band." },
+        { "band.autoGain", "Auto \xe2\x80\x94 makes up for the level that compression takes away." },
+        { "band.adaptive", "Adaptive \xe2\x80\x94 attack and release follow the music: quick for short peaks, slower for long ones." },
+        { "band.preset", "Band presets \xe2\x80\x94 settings for one band, without its place in the spectrum. New bands can start with your own." },
+        { "band.delete", "Delete \xe2\x80\x94 removes all selected bands (Delete key)." },
         { "band.mode",           "Band Mode \xe2\x80\x94 switches between Compress (downward compression) and Expand (upward expansion) for this band." },
-        { "band.solo",           "Solo \xe2\x80\x94 auditions only this frequency band in isolation, muting all others." },
-        { "band.mute",           "Mute \xe2\x80\x94 silences this frequency band while keeping all others active." },
-        { "band.audition",       "Audition Sidechain \xe2\x80\x94 monitors the sidechain signal for this band so you can hear what the detector sees." },
-        { "band.scMode",         "Sidechain Mode \xe2\x80\x94 Band uses the crossover-filtered signal, Free uses custom frequency filters for the detector." },
-        { "band.scFreqLo",       "SC Low Frequency \xe2\x80\x94 high-pass cutoff for the sidechain filter in Free mode. Removes low-frequency energy from the detection signal." },
-        { "band.scFreqHi",       "SC High Frequency \xe2\x80\x94 low-pass cutoff for the sidechain filter in Free mode. Removes high-frequency energy from the detection signal." },
-        { "band.scExternal",     "External Sidechain \xe2\x80\x94 uses the external sidechain input instead of the main audio for detection in this band." },
+        { "band.audition", "Listen \xe2\x80\x94 plays what this band reacts to. Hold it to listen only for a moment." },
+        { "band.scMode", "Trigger \xe2\x80\x94 Band reacts to the band itself. Free reacts to a range of the spectrum that you pick with the bar next to it." },
+        { "band.scRange", "Trigger range \xe2\x80\x94 what the band listens to in Free mode. Drag a handle, or between them to move both. The graph shows it at the bottom." },
+        { "band.scExternal", "External \xe2\x80\x94 reacts to the sidechain input of the plugin instead of this track." },
 
         // =================================================================
         // Global controls
         // =================================================================
-        { "global.processMode",  "Processing Mode \xe2\x80\x94 selects the crossover filter topology. Dynamic Phase only shifts phase where a band is working (transparent when idle), Linear Phase never shifts phase but adds latency, Minimum Phase is the classic zero-latency crossover." },
-        { "global.oversample",   "Oversampling \xe2\x80\x94 processes at a higher sample rate for cleaner compression. Cuts aliasing from fast gain changes; costs CPU and a little latency (Off, 2x, 4x)." },
-        { "global.analyzerMode", "Analyzer Mode \xe2\x80\x94 toggles the real-time FFT spectrum display. Off, Pre (input only), Post (output only), or Pre+Post (both overlaid)." },
+        { "bottom.processMode",  "Processing Mode \xe2\x80\x94 selects the crossover filter topology. Dynamic Phase only shifts phase where a band is working (transparent when idle), Linear Phase never shifts phase but adds latency, Minimum Phase is the classic zero-latency crossover." },
+        { "bottom.oversample",   "Oversampling \xe2\x80\x94 processes at a higher sample rate for cleaner compression. Cuts aliasing from fast gain changes; costs CPU and a little latency (Off, 2x, 4x)." },
+        { "bottom.analyzerMode", "Analyzer Mode \xe2\x80\x94 toggles the real-time FFT spectrum display. Off, Pre (input only), Post (output only), or Pre+Post (both overlaid)." },
         { "bottom.clashes",      "Track Clashes \xe2\x80\x94 shows where this track and others with an Advanced plugin get in each other's way, and offers bands and cuts that fix it." },
-        { "global.globalOutput",  "Global Output \xe2\x80\x94 master output gain applied after all bands are summed (-30 to +30 dB)." },
-        { "global.mix",          "Mix \xe2\x80\x94 blends the dry (unprocessed) and wet (compressed) signals for parallel compression. 100% = fully compressed, 0% = bypass (0 to 200%)." },
-        { "global.numBands",     "Number of Bands \xe2\x80\x94 sets how many frequency bands are active (1 to 6). More bands give finer control but increase complexity." },
-
-        // =================================================================
-        // Crossover controls
-        // =================================================================
-        { "crossover.frequency", "Crossover Frequency \xe2\x80\x94 the split point between adjacent bands (20 Hz to 20 kHz). Drag to reshape the frequency allocation." },
-        { "crossover.slope",     "Crossover Slope \xe2\x80\x94 steepness of the crossover filter (6, 12, 18, 24, 36, or 48 dB/oct). Steeper slopes give sharper band separation." },
+        { "bottom.globalOutput", "Output \xe2\x80\x94 the level after everything else (-30 to +30 dB)." },
+        { "bottom.lookahead", "Lookahead \xe2\x80\x94 allows the bands to look ahead. Off removes that delay." },
+        { "bottom.analyzerSettings", "Analyzer settings \xe2\x80\x94 resolution, speed, tilt, sidechain spectrum, freeze." },
+        { "bottom.levels", "Levels \xe2\x80\x94 level and balance of the input and the output." },
+        { "bottom.inputGain", "Input \xe2\x80\x94 the level before the bands (-30 to +30 dB)." },
+        { "bottom.inputPan", "Input balance \xe2\x80\x94 turns down the left or the right input." },
+        { "bottom.outputPan", "Output balance \xe2\x80\x94 turns down the left or the right output." },
+        { "bottom.mix",          "Mix \xe2\x80\x94 blends the dry (unprocessed) and wet (compressed) signals for parallel compression. 100% = fully compressed, 0% = bypass (0 to 200%)." },
 
         // =================================================================
         // Metering / Display
@@ -87,8 +93,7 @@ inline juce::String getHelpText ( const juce::String& componentID )
         { "meter.input",         "Input Meter \xe2\x80\x94 shows the signal level entering the multiband compressor." },
         { "meter.output",        "Output Meter \xe2\x80\x94 shows the signal level after all processing and the global output gain." },
         { "meter.gr",            "Gain Reduction Meter \xe2\x80\x94 shows the amount of gain reduction applied by each band in real time." },
-        { "display.spectrum",    "Spectrum Display \xe2\x80\x94 real-time FFT analysis of the audio signal. Crossover frequencies appear as vertical dividers." },
-        { "display.bandGR",      "Band Gain Reduction \xe2\x80\x94 per-band gain reduction bars overlaid on the spectrum display. Taller bars mean more compression." },
+        { "display.spectrum", "Graph \xe2\x80\x94 click an empty place for a new band. Drag its dot up and down for level or sideways for frequency (Alt: both, Cmd/Ctrl: width), its edges, its threshold line or the edge of its range. Hover an edge for split, unsnap and slope. S and M are solo and mute (hold: only for a moment, Cmd/Ctrl: only this one). Drag over an empty place, or click with Cmd/Ctrl or Shift, to select several bands. Double-click a value to type it. The wheel changes the width. Drag the frequency scale to zoom. Right-click for more." },
     };
 
     auto it = database.find ( componentID.toStdString() );

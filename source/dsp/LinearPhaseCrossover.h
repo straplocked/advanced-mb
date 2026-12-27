@@ -39,9 +39,9 @@ public:
     void reset();
 
     /** Region layout: slot per region (-1 = gap), region crossover
-        frequencies and slope index (0..5 = 6..48 dB/oct). Cheap if unchanged. */
+        frequencies and slope indices (0..5 = 6..48 dB/oct). Cheap if unchanged. */
     void configure (int numRegions, const std::array<int, Constants::kMaxRegions>& slotMap,
-                    const float* crossoverFreqs, int slopeIndex) noexcept;
+                    const float* crossoverFreqs, const int* crossoverSlopes) noexcept;
 
     static constexpr int kNumKeys = Constants::kMaxBands + 1; // slots 0..5, gaps = 6
     static constexpr int kGapKey = Constants::kMaxBands;
@@ -79,7 +79,7 @@ private:
     int numRegions = 0;
     std::array<int, Constants::kMaxRegions> slotMap {};
     std::array<float, Constants::kMaxRegionCrossovers> freqs {};
-    int slope = 3;
+    std::array<int, Constants::kMaxRegionCrossovers> slopes {};
     bool layoutDirty = true;
 
     // Kernel spectra per key, 2 * fftSize floats (JUCE real-only layout)

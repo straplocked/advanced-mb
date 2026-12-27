@@ -5,6 +5,7 @@
  */
 #pragma once
 #include <juce_dsp/juce_dsp.h>
+#include <array>
 #include <complex>
 #include <vector>
 #include <cmath>
@@ -67,6 +68,14 @@ namespace TestHelpers
             worst = std::max (worst, (double) (std::abs (A[k] - B[k]) / std::max (1.0e-9f, std::abs (B[k]))));
         }
         return worst;
+    }
+
+    /** The same slope for every crossover (enough for all region layouts). */
+    inline std::array<int, 12> allSlopes (int slope)
+    {
+        std::array<int, 12> s;
+        s.fill (slope);
+        return s;
     }
 
     inline int argMaxAbs (const std::vector<float>& x)

@@ -29,6 +29,11 @@ public:
         upward move for them. Compressors attack on the downward move. */
     void setGainRisesWithLevel(bool rises) { attackIsUpward = rises; }
 
+    /** Program-dependent timing. A short peak recovers up to three times faster
+        than the release time, a steady reduction up to twice as slowly, and an
+        attack speeds up the further the gain has to move. */
+    void setAdaptive(bool on) { adaptive = on; }
+
 private:
     void updateCoefficients();
 
@@ -41,4 +46,8 @@ private:
     float releaseCoeff = 0.0f;
     float currentGR = 0.0f;
     bool attackIsUpward = false;
+
+    bool adaptive = false;
+    float fastAttackCoeff = 0.0f, fastReleaseCoeff = 0.0f, slowReleaseCoeff = 0.0f;
+    float sustainCoeff = 0.0f, sustainedGR = 0.0f;     // average gain change of the last 200 ms or so
 };

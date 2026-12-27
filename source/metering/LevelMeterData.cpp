@@ -46,7 +46,7 @@ void LevelMeterData::pushBandGainReduction(int bandIndex, float grDB)
     if (bandIndex >= 0 && bandIndex < Constants::kMaxBands)
     {
         currentFrame.bandGR[(size_t)bandIndex] = grDB;
-        // Update global GR as the maximum across bands
+        // The global figure is the largest reduction of any band
         float maxGR = 0.0f;
         for (auto gr : currentFrame.bandGR)
             maxGR = std::min(maxGR, gr);

@@ -40,7 +40,7 @@ void CrossoverFilterBank::setNumBands(int n)
     numBands = std::clamp(n, 0, Constants::kMaxRegions);
 }
 
-void CrossoverFilterBank::configure(int newNumBands, const float* frequencies, int slopeIndex) noexcept
+void CrossoverFilterBank::configure(int newNumBands, const float* frequencies, const int* slopes) noexcept
 {
     newNumBands = std::clamp(newNumBands, 1, Constants::kMaxRegions);
     const int newNX = newNumBands - 1;
@@ -109,7 +109,7 @@ void CrossoverFilterBank::configure(int newNumBands, const float* frequencies, i
 
     for (int j = 0; j < newNX; ++j)
     {
-        setCrossoverSlope(j, slopeIndex);
+        setCrossoverSlope(j, slopes[j]);
         setCrossoverFrequency(j, frequencies[j]);
     }
 }
@@ -130,6 +130,11 @@ void CrossoverFilterBank::setCrossoverSlope(int index, int slopeIndex)
 
     for (int ch = 0; ch < 2; ++ch)
         crossovers[ch][index].setSlope(slopeIndex);
+}
+
+int CrossoverFilterBank::getCrossoverSlope(int index) const
+{
+    return crossovers[0][(size_t) std::clamp(index, 0, Constants::kMaxRegionCrossovers - 1)].getSlopeIndex();
 }
 
 float CrossoverFilterBank::getCrossoverFrequency(int index) const
