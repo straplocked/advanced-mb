@@ -50,10 +50,11 @@ public:
     /** The host's bypass button works this one. */
     juce::AudioProcessorParameter* getBypassParameter() const override { return apvts.getParameter ( ParameterIDs::Global::bypass ); }
 
-    int getNumPrograms() override { return 1; }
-    int getCurrentProgram() override { return 0; }
-    void setCurrentProgram ( int ) override {}
-    const juce::String getProgramName ( int ) override { return {}; }
+    // Programs are for VST3, which has no MIDI program changes: see pfs::ProgramChange
+    int getNumPrograms() override                         { return programs.getNumPrograms ( wrapperType ); }
+    int getCurrentProgram() override                      { return programs.getCurrent(); }
+    void setCurrentProgram ( int index ) override           { programs.receive ( index ); }
+    const juce::String getProgramName ( int index ) override { return programs.getName ( index ); }
     void changeProgramName ( int, const juce::String& ) override {}
 
     void getStateInformation ( juce::MemoryBlock& destData ) override;
@@ -151,6 +152,7 @@ private:
     pfs::TrackLink trackLink { pfs::link::PluginKind::multiband };
 
     PresetManager presetManager;
+    pfs::ProgramChange& programs = presetManager.offerProgramChange();
     MIDILearnManager midiLearnManager;
 
     // The settings of the A/B slot you do not hear

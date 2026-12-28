@@ -138,6 +138,7 @@ void AdvancedMBProcessor::render ( juce::AudioBuffer<float>& buffer, const juce:
 {
     // Move the parameters that are mapped to MIDI controllers
     midiLearnManager.processMidi ( midiMessages );
+    programs.processMidi ( midiMessages );
 
     auto totalNumInputChannels  = getTotalNumInputChannels();
     auto totalNumOutputChannels = getTotalNumOutputChannels();
