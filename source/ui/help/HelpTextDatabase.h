@@ -41,7 +41,7 @@ inline juce::String getHelpText ( const juce::String& componentID )
         { "header.abCopy", "Copy \xe2\x80\x94 copies what you hear to the other set of A/B." },
         { "header.savePreset", "Presets \xe2\x80\x94 save, rename, import and export presets, copy and paste settings, or choose what new instances start with. You can also drop preset files on the window." },
         { "header.bypass", "Bypass \xe2\x80\x94 passes the input through, at the same delay. The host's own bypass works it, too." },
-        { "header.view", "View \xe2\x80\x94 window sizes. The size is saved with the session." },
+        { "header.view", "View \xe2\x80\x94 window sizes, and bigger text and controls." },
         { "header.midiLearn",    "MIDI Learn \xe2\x80\x94 maps a MIDI controller to a control. Click, pick the control, then move the controller." },
         { "header.help",         "Help Overlay \xe2\x80\x94 toggles this contextual help layer. Hover over any control to see a description." },
 

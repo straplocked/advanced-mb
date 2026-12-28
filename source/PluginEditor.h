@@ -22,7 +22,7 @@
 #include "ui/help/HelpOverlay.h"
 #include "utils/Constants.h"
 
-class AdvancedMBEditor : public juce::AudioProcessorEditor,
+class AdvancedMBEditor : public pfs::ScaledEditor,
                          public pfs::PresetDropTarget,
                          private juce::Timer
 {
@@ -30,11 +30,11 @@ public:
     explicit AdvancedMBEditor ( AdvancedMBProcessor& p );
     ~AdvancedMBEditor() override;
 
-    void paint ( juce::Graphics& g ) override;
-    void resized() override;
     bool keyPressed ( const juce::KeyPress& key ) override;
 
 private:
+    void paintContent ( juce::Graphics& g ) override;
+    void layoutContent() override;
     void timerCallback() override;
     void showBandControlPanel();
     void hideBandControlPanel();

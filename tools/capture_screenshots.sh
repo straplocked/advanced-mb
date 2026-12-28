@@ -147,4 +147,9 @@ S
 xdotool mousemove 780 250 click 1; sleep 0.3
 xdotool mousemove 914 180
 shot mb-band-panel 1
+
+# On a display and with a setting of its own
+layout > "$work/three.scene"
+libs/pfs-core/tools/capture_text_size.sh "$host" "$work/three.scene" "$out/text-size.png" $W $H 1000 18
+
 echo "done"

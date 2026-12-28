@@ -81,7 +81,7 @@ MultibandEngine
 ### UI
 
 ```
-AdvancedMBEditor (juce::AudioProcessorEditor)
+AdvancedMBEditor (pfs::ScaledEditor)
   |-- HeaderToolbar          (preset selector, undo/redo, A/B, settings)
   |-- MultibandDisplay       (spectrum analyzer, crossover handles, GR meters)
   |-- BandControlPanel       (settings of the selected bands, made of ParamSliders)
