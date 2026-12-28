@@ -21,6 +21,7 @@ All notable changes to this project will be documented in this file.
 - Envelope timing now uses each band's real centre frequency instead of a fixed 1 kHz.
 
 ### Added
+- Presets can be switched by MIDI program change (VST3 and CLAP): turn it on in the preset menu. Presets saved in the category "Programs" make up your own numbered list
 - 58 factory presets sorted by what you put them on: vocals, talk and comedy, drums, guitars, bass, keys and synths, jams, buses, mastering. Each has a hint that says what to adjust first
 - User presets: save, overwrite and rename with your own categories; export one, all or the current settings to a single file; import by dragging files or folders onto the plugin
 - The preset name shows when a setting has changed since loading, and is kept with the session

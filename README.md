@@ -30,6 +30,7 @@ Advanced MB is part of a family of sibling plugins: **advanced-eq**, **advanced-
 - Input and output level and balance, bypass as a host parameter
 - Dry/wet mix (0--200%)
 - MIDI Learn for CC mapping
+- Presets by MIDI program change ([how](docs/presets.md#switching-presets-by-midi))
 - Undo and redo of everything, bands included; A/B comparison that is saved with the session
 - Track clashes: shows where this track and others with an Advanced plugin mask each other, and adds a band there (fixed cut, or ducking from the sidechain)
 - Type any value, notes included ("A4", "2x"); zoom into the frequency scale; window sizes up to the whole screen; text and controls up to twice as big
