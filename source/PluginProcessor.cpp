@@ -43,6 +43,17 @@ AdvancedMBProcessor::AdvancedMBProcessor()
     bandManager.onBandAdded = [this] ( int slot ) { presetManager.applyBandPreset ( slot, PresetManager::kDefaultBandPreset ); };
 
     trackLink.setChangeHandler ( [this] { sessionStateChanged(); } );
+
+    pfs::SettingsPublisher::Plugin plugin;
+    plugin.controls = { ParameterIDs::Global::mix, ParameterIDs::Global::globalOutput, ParameterIDs::Global::inputGain,
+                        ParameterIDs::Global::processMode, ParameterIDs::Global::oversample,
+                        ParameterIDs::Global::lookaheadOn, ParameterIDs::Global::outputPan };
+    plugin.shortNames = { "", "Output", "Input", "Phase", "", "Lookahead", "Pan" };
+    plugin.units = { " %", " dB", " dB" };
+    plugin.bypass = ParameterIDs::Global::bypass;
+    plugin.hostTrack = &hostTrack;
+    plugin.describe = [this] ( pfs::link::InstanceState& state ) { describeCard ( state ); };
+    settingsPublisher = std::make_unique<pfs::SettingsPublisher> ( trackLink, apvts, undoManager, presetManager, plugin );
 }
 
 AdvancedMBProcessor::~AdvancedMBProcessor() = default;
@@ -205,6 +216,39 @@ void AdvancedMBProcessor::render ( juce::AudioBuffer<float>& buffer, const juce:
 }
 
 //==============================================================================
+/** The bands as steps, each with a dot for its output gain. */
+void AdvancedMBProcessor::describeCard ( pfs::link::InstanceState& state ) const
+{
+    using namespace ParameterIDs;
+    using namespace pfs::link;
+    state.hasCurve = state.hasReduction = 1;
+    state.curveRangeDb = 18.0f;
+    for ( int slot = 0; slot < Constants::kMaxBands; ++slot )
+    {
+        const auto get = [&] ( const juce::String& suffix ) { return apvts.getRawParameterValue ( bandParam ( slot, suffix ) )->load(); };
+        if ( get ( Band::used ) < 0.5f )
+            continue;
+        const float low = hzToBand ( get ( Band::loFreq ) ), high = hzToBand ( get ( Band::hiFreq ) );
+        const bool enabled = get ( Band::enabled ) >= 0.5f;
+        const float change = enabled ? getBandGainReduction ( slot ) : 0.0f;
+        state.reductionDb = juce::jmin ( state.reductionDb, change );
+
+        auto& handle = state.handles[state.numHandles++];
+        handle.hz = bandToHz ( 0.5f * ( juce::jmax ( 0.0f, low ) + juce::jmin ( (float) ( kNumBands - 1 ), high ) ) );
+        handle.db = get ( Band::outputGain );
+        handle.colourARGB = MultibandDisplay::bandColours[slot].getARGB();
+        handle.bypassed = enabled ? 0u : 1u;
+        handle.gain = hashOf ( bandParam ( slot, Band::outputGain ) );
+        if ( ! enabled )
+            continue;
+        for ( int i = 0; i < kNumBands; ++i )       // edges about a third of an octave wide
+        {
+            const float inside = juce::jlimit ( 0.0f, 1.0f, 0.5f + 0.35f * juce::jmin ( (float) i - low, high - (float) i ) );
+            state.curveDb[(size_t) i] += inside * ( handle.db + change );
+        }
+    }
+}
+
 juce::AudioProcessorEditor* AdvancedMBProcessor::createEditor()
 {
     return new AdvancedMBEditor ( *this );

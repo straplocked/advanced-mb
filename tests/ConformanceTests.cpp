@@ -11,6 +11,7 @@
 #include <pfs_test/Presets.h>
 #include <pfs_test/TrackLink.h>
 #include <pfs_test/Window.h>
+#include <pfs_test/AllPlugins.h>
 #include "PluginProcessor.h"
 
 namespace
@@ -86,3 +87,4 @@ static pfs::test::ConformanceTests conformanceTests (makeConfig());
 static pfs::test::TrackLinkTests<AdvancedMBProcessor> trackLinkTests ("AdvancedMB");
 static pfs::test::PresetTests<AdvancedMBProcessor> presetTests ("AdvancedMB", "mix");
 static pfs::test::WindowTests<AdvancedMBProcessor> windowTests ( "AdvancedMB" );
+static pfs::test::AllPluginsTests<AdvancedMBProcessor> allPluginsTests ("AdvancedMB");
