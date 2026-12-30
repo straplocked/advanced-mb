@@ -226,19 +226,19 @@ void AdvancedMBProcessor::describeCard ( pfs::link::InstanceState& state ) const
     for ( int slot = 0; slot < Constants::kMaxBands; ++slot )
     {
         const auto get = [&] ( const juce::String& suffix ) { return apvts.getRawParameterValue ( bandParam ( slot, suffix ) )->load(); };
-        if ( get ( Band::used ) < 0.5f )
+        if ( get ( ParameterIDs::Band::used ) < 0.5f )
             continue;
-        const float low = hzToBand ( get ( Band::loFreq ) ), high = hzToBand ( get ( Band::hiFreq ) );
-        const bool enabled = get ( Band::enabled ) >= 0.5f;
+        const float low = hzToBand ( get ( ParameterIDs::Band::loFreq ) ), high = hzToBand ( get ( ParameterIDs::Band::hiFreq ) );
+        const bool enabled = get ( ParameterIDs::Band::enabled ) >= 0.5f;
         const float change = enabled ? getBandGainReduction ( slot ) : 0.0f;
         state.reductionDb = juce::jmin ( state.reductionDb, change );
 
         auto& handle = state.handles[state.numHandles++];
         handle.hz = bandToHz ( 0.5f * ( juce::jmax ( 0.0f, low ) + juce::jmin ( (float) ( kNumBands - 1 ), high ) ) );
-        handle.db = get ( Band::outputGain );
+        handle.db = get ( ParameterIDs::Band::outputGain );
         handle.colourARGB = MultibandDisplay::bandColours[slot].getARGB();
         handle.bypassed = enabled ? 0u : 1u;
-        handle.gain = hashOf ( bandParam ( slot, Band::outputGain ) );
+        handle.gain = hashOf ( bandParam ( slot, ParameterIDs::Band::outputGain ) );
         if ( ! enabled )
             continue;
         for ( int i = 0; i < kNumBands; ++i )       // edges about a third of an octave wide
