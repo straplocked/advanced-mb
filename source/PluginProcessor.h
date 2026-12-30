@@ -76,6 +76,8 @@ public:
     BandManager& getBandManager() { return bandManager; }
     MIDILearnManager& getMIDILearnManager() { return midiLearnManager; }
     pfs::TrackLink& getTrackLink() { return trackLink; }
+    pfs::SettingsPublisher& getSettingsPublisher() { return *settingsPublisher; }
+    juce::VST3ClientExtensions* getVST3ClientExtensions() override { return &hostTrack; }
 
     /** Adds a band around a clash that turns it down by a fixed amount.
         Returns its slot, or -1 if all bands are used or one is already there. */
@@ -126,6 +128,7 @@ private:
     void process ( juce::AudioBuffer<float>&, const juce::MidiBuffer&, bool bypassed );
     void render ( juce::AudioBuffer<float>&, const juce::MidiBuffer& );
 
+    void describeCard ( pfs::link::InstanceState& state ) const;
     int addClashBand ( const pfs::link::CutRequest& cut );
     void setBandParameter ( int slot, const juce::String& suffix, float value );
     void replaceParameters ( juce::ValueTree state );
@@ -163,6 +166,11 @@ private:
     // Undo history of user edits only (gestures, band edits and preset loads),
     // never host automation or MIDI. Created after the parameters.
     std::unique_ptr<ParameterUndo> parameterUndo;
+
+    // Lets the windows of the other Advanced plugins show and change the settings
+    // of this one. Goes first, because it uses everything above.
+    pfs::HostTrack hostTrack;
+    std::unique_ptr<pfs::SettingsPublisher> settingsPublisher;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR ( AdvancedMBProcessor )
 };

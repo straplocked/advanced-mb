@@ -120,6 +120,7 @@ AdvancedMBEditor::AdvancedMBEditor ( AdvancedMBProcessor& p )
               view.height > 0 ? view.height.load() : Constants::kDefaultEditorHeight );
     sizeIsSaved = true;
 
+    addAllPlugins ( p.getTrackLink(), ColourPalette::clashColours(), headerToolbar.getAllButton(), headerToolbar, helpOverlay );
     startTimerHz ( Constants::kUITimerHz );
 }
 

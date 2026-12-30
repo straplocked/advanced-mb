@@ -63,6 +63,7 @@ HeaderToolbar::HeaderToolbar ( AdvancedMBProcessor& p )
         processor.getAPVTS(), ParameterIDs::Global::bypass, bypassButton );
 
     setupFlatButton ( viewButton, "header.view", ColourPalette::textDim );
+    setupFlatButton ( allButton, "header.all", ColourPalette::textDim );
     viewButton.onClick = [this] { showViewMenu(); };
 
     // ========================= MIDI Learn =========================
@@ -254,6 +255,9 @@ void HeaderToolbar::resized()
 
     auto viewArea = bounds.removeFromRight ( 40 );
     viewButton.setBounds ( viewArea.withHeight ( btnH ).withCentre ( viewArea.getCentre() ) );
+    bounds.removeFromRight ( 4 );
+    auto allArea = bounds.removeFromRight ( 28 );
+    allButton.setBounds ( allArea.withHeight ( btnH ).withCentre ( allArea.getCentre() ) );
     bounds.removeFromRight ( 4 );
 
     auto bypassArea = bounds.removeFromRight ( 52 );

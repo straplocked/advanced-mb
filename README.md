@@ -33,6 +33,7 @@ Advanced MB is part of a family of sibling plugins: **advanced-eq**, **advanced-
 - Presets by MIDI program change ([how](docs/presets.md#switching-presets-by-midi))
 - Undo and redo of everything, bands included; A/B comparison that is saved with the session
 - Track clashes: shows where this track and others with an Advanced plugin mask each other, and adds a band there (fixed cut, or ducking from the sidechain)
+- **[All plugins in one window](https://github.com/straplocked/pfs-core/blob/main/docs/all-plugins.md):** see and change the Advanced plugins of every track from here
 - Type any value, notes included ("A4", "2x"); zoom into the frequency scale; window sizes up to the whole screen; text and controls up to twice as big
 
 ## Screenshots

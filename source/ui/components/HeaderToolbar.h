@@ -26,6 +26,9 @@ public:
     void paint ( juce::Graphics& g ) override;
     void resized() override;
 
+    /** Opens the plugins of all tracks: see pfs::ScaledEditor::addAllPlugins(). */
+    juce::TextButton& getAllButton() { return allButton; }
+
     /** Called when the preset name button is clicked (e.g. to show a preset menu). */
     std::function<void()> onPresetNameClicked;
 
@@ -60,6 +63,7 @@ private:
     juce::TextButton bypassButton { "Bypass" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttachment;
     juce::TextButton viewButton { "View" };
+    juce::TextButton allButton { "All" };
 
     // MIDI Learn toggle
     juce::TextButton midiLearnButton { "MIDI" };
